@@ -2816,3 +2816,193 @@ async fn a_waiting_task_has_one_item_until_its_answer() {
     let list: AttentionListDto = h.get("/v1/attention").await;
     assert!(list.items.is_empty(), "{:#?}", list.items);
 }
+
+/// A task that waits for its subtasks raises no item by itself. Where its
+/// orchestrator was given up on, it has one `unknown` item of `recovery` on
+/// the task, a failed subtask has its own item beside it, and the item goes
+/// away when the step ends (needs-attention, "Item for a given-up
+/// orchestrator of a waiting task", "Fields of a give-up item", "Give-up mark
+/// of an orchestrator", "No item for a task that waits for its subtasks").
+#[tokio::test]
+async fn a_given_up_orchestrator_has_one_item_on_its_task() {
+    use crate::subtasks::{fanned, finish, on_step, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    h.complete_step(&task, &plan, "Two subtasks are planned.")
+        .await;
+    let build = session_at(&h, &second, "build").await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert!(list.items.is_empty(), "{:?}", list.items);
+
+    h.store
+        .set_task_orchestrator_given_up(&task.id)
+        .await
+        .unwrap();
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert_eq!(list.items.len(), 1, "{:?}", list.items);
+    let item = &list.items[0];
+    assert_eq!(item.producer, AttentionProducer::Recovery);
+    assert_eq!(item.reason, AttentionCause::Unknown);
+    assert_eq!(
+        item.target,
+        AttentionTarget::Task {
+            task_id: task.id.clone()
+        }
+    );
+    assert_eq!(item.affected[0].kind, AttentionSubjectKind::Task);
+    assert_eq!(item.affected[0].id, task.id);
+    assert!(
+        item.affected
+            .iter()
+            .any(|subject| subject.kind == AttentionSubjectKind::Session && subject.id == plan.id),
+        "{:?}",
+        item.affected
+    );
+    let waiting = h.store.get_task(&task.id).await.unwrap();
+    assert!(waiting.waits_for_subtasks());
+
+    // The mark alone answers for a failed subtask: it has its own item.
+    h.fail_step(&second, &build, "The suite does not compile")
+        .await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    let targets: Vec<&AttentionTarget> = list.items.iter().map(|item| &item.target).collect();
+    assert_eq!(list.items.len(), 2, "{:?}", list.items);
+    assert!(targets.contains(&&AttentionTarget::Task {
+        task_id: second.id.clone()
+    }));
+    assert!(targets.contains(&&AttentionTarget::Task {
+        task_id: task.id.clone()
+    }));
+
+    // The step ends, and the item of the orchestrator goes away.
+    let _: serde_json::Value = h
+        .json(
+            crate::common::post(&format!("/v1/tasks/{}/cancel", second.id)),
+            axum::http::StatusCode::OK,
+        )
+        .await;
+    finish(&h, &first).await;
+    on_step(&h, &task, "validate").await;
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert!(list.items.is_empty(), "{:?}", list.items);
+}
+
+/// A full pass of the scheduler, with each sweep, that is over at the return.
+async fn full_pass(h: &Harness) {
+    h.sched
+        .as_ref()
+        .unwrap()
+        .send(ariadne_daemon::scheduler::SchedEvent::FullReconcile)
+        .unwrap();
+    h.flush_scheduler().await;
+}
+
+/// The agent of a passed fan-out step still answers for the subtasks. A
+/// permission that it waits on is raised, has its item, and stays after a
+/// sweep. The agent of the step before raises none
+/// (http-api-event-stream-and-usage, "Attention on an awaited agent").
+#[tokio::test]
+async fn a_waiting_orchestrator_keeps_its_attention() {
+    use crate::subtasks::{fanned, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    let _ = session_at(&h, &first, "build").await;
+    assert!(
+        h.store
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .waits_for_subtasks()
+    );
+
+    let permission = serde_json::json!({"waiting": true});
+    h.ingest(&plan, "permission_request", permission.clone())
+        .await;
+    assert_eq!(
+        h.attention(&plan).await,
+        Some(AttentionReason::WaitingPermission)
+    );
+    let item = |list: &AttentionListDto| {
+        list.items
+            .iter()
+            .filter(|item| {
+                item.producer == AttentionProducer::AgentRequest
+                    && item.target
+                        == AttentionTarget::Console {
+                            session_id: plan.id.clone(),
+                        }
+            })
+            .count()
+    };
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert_eq!(item(&list), 1, "{:?}", list.items);
+
+    // The sweep takes down the flag that nobody can answer, and not this one.
+    let specify = h
+        .sessions_of(&task.id)
+        .await
+        .into_iter()
+        .find(|session| session.id != plan.id)
+        .expect("the session of the step before");
+    h.ingest(&specify, "permission_request", permission).await;
+    assert_eq!(h.attention(&specify).await, None);
+    h.stale_attention(&specify, AttentionReason::WaitingPermission)
+        .await;
+    full_pass(&h).await;
+    assert_eq!(h.attention(&specify).await, None);
+    assert_eq!(
+        h.attention(&plan).await,
+        Some(AttentionReason::WaitingPermission)
+    );
+    let list: AttentionListDto = h.get("/v1/attention").await;
+    assert_eq!(item(&list), 1, "{:?}", list.items);
+    assert!(
+        h.store
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .waits_for_subtasks()
+    );
+}
+
+/// An orchestrator that ran out of its model limit, with no model to switch
+/// to, does not fail a task that waits for its subtasks: the wait stays, and
+/// each subtask runs on (scheduler-attention-and-watchdogs, "Given-up
+/// orchestrator of a waiting task").
+#[tokio::test]
+async fn an_exhausted_orchestrator_does_not_fail_a_waiting_task() {
+    use crate::subtasks::{fanned, finish, on_step, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    let build = session_at(&h, &first, "build").await;
+
+    // The session ended on its limit, and the stub model has no rank, so no
+    // model is left to switch to.
+    h.set_status(&plan, SessionStatus::Exited).await;
+    h.stale_attention(&plan, AttentionReason::Exhausted).await;
+    full_pass(&h).await;
+
+    let waiting = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(waiting.status(), TaskStatus::InProgress);
+    assert!(waiting.waits_for_subtasks());
+    assert_eq!(h.attention(&plan).await, Some(AttentionReason::Exhausted));
+    assert!(h.agent_is_running(&build));
+
+    // The step still ends when its subtask is finished.
+    finish(&h, &first).await;
+    on_step(&h, &task, "validate").await;
+}

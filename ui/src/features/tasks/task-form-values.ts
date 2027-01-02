@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import type {
   AgentAssignment,
+  CreateStandaloneTaskRequest,
   CreateTaskRequest,
   TaskDto,
   UpdateTaskRequest,
@@ -67,6 +68,26 @@ export function toCreateTaskRequest(values: TaskFormValues): CreateTaskRequest {
   return {
     title: values.title.trim(),
     description: values.description,
+    agents: assignments(values),
+    depends_on: dependsOn(values),
+  }
+}
+
+/**
+ * The create of a subtask of `parent`, for its fan-out step `step`. The parent
+ * gives the repository, the workflow, the base and the host, so the request
+ * names none of them.
+ */
+export function toCreateSubtaskRequest(
+  values: TaskFormValues,
+  parent: string,
+  step: string,
+): CreateStandaloneTaskRequest {
+  return {
+    title: values.title.trim(),
+    description: values.description,
+    parent_id: parent,
+    parent_step: step,
     agents: assignments(values),
     depends_on: dependsOn(values),
   }

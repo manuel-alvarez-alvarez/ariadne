@@ -318,12 +318,14 @@ async fn run(cli: Cli, client: Arc<Client>) -> Result<ExitCode> {
             follow,
             goal,
             task,
+            tree,
             session,
             kinds,
         } => {
             let filters = commands::events::Filters {
                 goal,
                 task,
+                tree,
                 session,
                 kinds,
             };

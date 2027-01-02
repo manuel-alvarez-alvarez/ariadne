@@ -41,8 +41,8 @@ export function PanelHeader({
   breadcrumb?: {
     /** What the ancestor is called. */
     label: ReactNode
-    /** Opens the ancestor in this panel's place. */
-    onClick: () => void
+    /** Opens the ancestor in this panel's place. Absent while the ancestor loads: the label is then no button. */
+    onClick?: () => void
   }
   title: string
   /** Keeps the title for a screen reader, while the body says that it loads or failed. */
@@ -68,16 +68,20 @@ export function PanelHeader({
           className="col-span-2 flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
         >
           <ChevronLeftIcon className="size-3 shrink-0" aria-hidden />
-          <button
-            type="button"
-            onClick={breadcrumb.onClick}
-            // The ring every other control in the app wears: this one is the
-            // first thing focused when a deep link opens the panel, and it
-            // was showing the browser's own outline there.
-            className="min-w-0 truncate rounded-xs underline-offset-3 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            {breadcrumb.label}
-          </button>
+          {breadcrumb.onClick ? (
+            <button
+              type="button"
+              onClick={breadcrumb.onClick}
+              // The ring every other control in the app wears: this one is the
+              // first thing focused when a deep link opens the panel, and it
+              // was showing the browser's own outline there.
+              className="min-w-0 truncate rounded-xs underline-offset-3 outline-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              {breadcrumb.label}
+            </button>
+          ) : (
+            <span className="min-w-0 truncate">{breadcrumb.label}</span>
+          )}
         </nav>
       ) : null}
       <div className="col-start-1 flex min-w-0 items-center gap-2">

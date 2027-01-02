@@ -534,6 +534,27 @@ fn merge_and_conflict_resolution_name_no_ariadne_word() {
     }
 }
 
+/// The seat text of an agent of a task with no orchestrator names the user as
+/// the requester and names no orchestrator. It keeps each other line of the
+/// agent seat text (prompts-and-simplified-technical-english, "Requester by
+/// the parent of a task").
+#[test]
+fn the_seat_text_of_a_task_with_no_parent_names_the_user() {
+    let agent = default_system_prompt(ariadne_core::Seat::Agent);
+    let text = crate::defaults::user_requester_system_prompt();
+    assert!(text.contains("The requester is the user."), "{text}");
+    assert!(!text.contains("orchestrator"), "{text}");
+    assert_eq!(text.lines().count(), agent.lines().count());
+    for sentence in [
+        "A stage is a column.",
+        "The report is the column report.",
+        "An update is news.",
+        "- Call `complete_step` when your work is done, to send the report and pass the work.",
+    ] {
+        assert!(text.contains(sentence), "{sentence}");
+    }
+}
+
 /// The agent seat text ties the plain words that the task skills say to
 /// the Ariadne words they stand for, names the orchestrator as the
 /// requester, names `post_to_session` as the way to reach it, ties the two

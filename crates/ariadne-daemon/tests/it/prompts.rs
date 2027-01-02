@@ -826,3 +826,93 @@ async fn every_allowed_placeholder_is_one_a_briefing_fills_in() {
         assert!(!briefing.contains(&token), "{token} left in: {briefing}");
     }
 }
+
+/// An agent of a subtask is briefed with the branch of its parent as its
+/// base and with the worktree of its parent as `Repo:`, and its requester is
+/// the orchestrator. An agent of a task with no parent has the user as its
+/// requester (prompts-and-simplified-technical-english, "Repo line of a
+/// subtask briefing", "Requester by the parent of a task").
+#[tokio::test]
+async fn a_subtask_briefing_names_its_parent_branch() {
+    use crate::subtasks::{fanned, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let item = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    let build = session_at(&h, &item, "build").await;
+    let parent = h.store.get_task(&task.id).await.unwrap();
+    let branch = parent.branch.clone();
+    let worktree = parent.worktree_path.clone().expect("its worktree");
+
+    let told = h.told(&build.id);
+    assert!(told.contains(&format!("Repo: {worktree}")), "{told}");
+    assert!(told.contains(&format!("Base: {branch}")), "{told}");
+    let seat_text = h.launch_file(&build.id).unwrap().system_prompt;
+    assert!(
+        seat_text.contains("The requester is the orchestrator."),
+        "{seat_text}"
+    );
+
+    // The task with no parent has no orchestrator: its requester is the user.
+    let agents = h.store.list_task_agents(&task.id).await.unwrap();
+    let agent = agents.iter().find(|agent| agent.step == "specify").unwrap();
+    let specify = h
+        .sessions_of(&task.id)
+        .await
+        .into_iter()
+        .find(|session| session.task_agent_id.as_ref() == Some(&agent.id))
+        .expect("the session of specify");
+    let seat_text = h.launch_file(&specify.id).unwrap().system_prompt;
+    assert!(
+        seat_text.contains("The requester is the user."),
+        "{seat_text}"
+    );
+    let first_line_block = seat_text.split("\n\n").next().unwrap();
+    assert!(!first_line_block.contains("orchestrator"), "{seat_text}");
+}
+
+/// The agent of a fan-out step is briefed as each other step agent, and its
+/// briefing adds the workflow of the subtasks with one line for each step of
+/// the subflow. A nudge before its pass says to read the subtasks
+/// (planning-a-goal, "Content of the orchestrator briefing";
+/// prompts-and-simplified-technical-english, "Resume of the orchestrator").
+#[tokio::test]
+async fn the_orchestrator_briefing_names_the_subflow() {
+    use crate::subtasks::fanned;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let told = h.told(&plan.id);
+    assert!(
+        told.contains("Workflow of the subtasks: fan/plan"),
+        "{told}"
+    );
+    assert!(told.contains("- build [Build]"), "{told}");
+    assert!(told.contains("# Add host notes: Plan (plan)"), "{told}");
+    let seat_text = h.launch_file(&plan.id).unwrap().system_prompt;
+    assert!(
+        seat_text.contains("The requester is the user."),
+        "{seat_text}"
+    );
+    assert!(seat_text.contains("`complete_step`"), "{seat_text}");
+
+    eventually(TIMEOUT, "the agent of plan to finish its turn", || async {
+        h.session_status(&plan).await == ariadne_core::SessionStatus::Idle
+    })
+    .await;
+    h.backdate(
+        &["last_activity_at", "launched_at"],
+        &plan,
+        QUIET_NUDGE_SECS + 5,
+    )
+    .await;
+    h.notify(&task.id);
+    let nudge = "Not a new request: continue \"Add host notes\" at Plan. Read the subtasks with `list_tasks`. Make the call that ends the column, or go on. Write no reply about this nudge.";
+    eventually(TIMEOUT, "the resume of the orchestrator", || async {
+        h.prompts_to(&plan).iter().any(|prompt| prompt == nudge)
+    })
+    .await;
+}

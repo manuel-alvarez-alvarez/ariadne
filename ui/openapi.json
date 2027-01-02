@@ -1031,6 +1031,18 @@
             }
           },
           {
+            "name": "tree",
+            "in": "query",
+            "description": "Filter by a task and each subtask below it. Refused beside `task`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "goal",
             "in": "query",
             "description": "Filter by goal id: every event whose session, or whose task, belongs\nto that goal.",
@@ -1137,6 +1149,18 @@
             "name": "task",
             "in": "query",
             "description": "Only events belonging to this task.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "tree",
+            "in": "query",
+            "description": "Only events belonging to this task or to a subtask below it. Refused\nbeside `task`.",
             "required": false,
             "schema": {
               "type": [
@@ -5785,6 +5809,18 @@
             }
           },
           {
+            "name": "tree",
+            "in": "query",
+            "description": "Filter by a task and each subtask below it. Refused beside `task`.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "pull_request",
             "in": "query",
             "description": "Filter by pull request id.",
@@ -7032,7 +7068,7 @@
           {
             "name": "live",
             "in": "query",
-            "description": "List the tasks of the goals that are planning or active, ended tasks\ntoo, and the tasks with no goal that are pending, ready or in progress.",
+            "description": "List the tasks of the goals that are planning or active, ended tasks\ntoo, and each tree whose task with no goal and no parent is pending,\nready or in progress, with each subtask of it, ended ones too.",
             "required": false,
             "schema": {
               "type": "boolean"
@@ -7042,6 +7078,39 @@
             "name": "goal",
             "in": "query",
             "description": "Filter by goal id.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "top",
+            "in": "query",
+            "description": "List the tasks with no parent.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "description": "List the subtasks of this task.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "tree",
+            "in": "query",
+            "description": "List this task and each subtask below it, at each depth.",
             "required": false,
             "schema": {
               "type": [
@@ -10599,7 +10668,6 @@
         "type": "object",
         "description": "Create user-owned local work with its own saved columns.",
         "required": [
-          "repo_id",
           "agents"
         ],
         "properties": {
@@ -10617,6 +10685,13 @@
             "description": "The branch the task starts from and lands on, one that the checkout\nhas. Omitted or null = the base branch of the repository, as it is at\neach use. It cannot change once the task is created.",
             "example": "release/2.1"
           },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the subtasks of the same parent that must finish before this\none starts. Only a subtask takes dependencies here."
+          },
           "description": {
             "type": "string"
           },
@@ -10627,8 +10702,26 @@
             ],
             "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start."
           },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The task that this one is a subtask of. The parent is `in_progress`\non a fan-out step; the subtask runs the subflow of that step, lands\nby `merge` on the branch of the parent, and takes no `workflow`,\n`repo_id`, `base_branch` or `host` of its own. Its title is required."
+          },
+          "parent_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fan-out step of the parent that the subtask belongs to. Omitted\n= the step that the parent is on."
+          },
           "repo_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The repository of the task. Required for a task with no parent. A\nsubtask works in the repository of its parent, and a create that\nnames one beside `parent_id` is refused."
           },
           "title": {
             "type": [
@@ -11080,7 +11173,7 @@
             ],
             "properties": {
               "data": {
-                "$ref": "#/components/schemas/DeletedDto",
+                "$ref": "#/components/schemas/TaskDeletedDto",
                 "description": "A task that ended was deleted, its sessions with it."
               },
               "event": {
@@ -17692,6 +17785,41 @@
         },
         "additionalProperties": false
       },
+      "SubtaskCountDto": {
+        "type": "object",
+        "description": "The subtasks of one fan-out step of a task, counted.",
+        "required": [
+          "step",
+          "all",
+          "done",
+          "failed"
+        ],
+        "properties": {
+          "all": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The number of the subtasks of the step.",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that are `finished` or `cancelled`.",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those that are `failed`.",
+            "minimum": 0
+          },
+          "step": {
+            "type": "string",
+            "description": "The id of the fan-out step.",
+            "example": "plan"
+          }
+        }
+      },
       "SwitchSessionRequest": {
         "type": "object",
         "description": "Switch a session to another model or agent: the old session ends, and a\nnew one starts on the same seat, on this pin, in a new conversation.",
@@ -17929,10 +18057,33 @@
           }
         }
       },
+      "TaskDeletedDto": {
+        "type": "object",
+        "description": "Payload of `task_deleted`: the id of the gone task, and its parent where\nit was a subtask.",
+        "required": [
+          "id",
+          "parent_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent of a deleted subtask. Null for a task with no parent."
+          }
+        }
+      },
       "TaskDto": {
         "type": "object",
         "required": [
           "id",
+          "parent_id",
+          "parent_step",
+          "subtasks",
           "repo_id",
           "title",
           "description",
@@ -17945,6 +18096,7 @@
           "wait",
           "stalled",
           "usage",
+          "tree_usage",
           "created_at",
           "updated_at"
         ],
@@ -18037,6 +18189,20 @@
               }
             ]
           },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the task that this subtask belongs to. Null for a task with\nno parent."
+          },
+          "parent_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fan-out step of the parent that the subtask belongs to. Null for\na task with no parent."
+          },
           "pr_url": {
             "type": [
               "string",
@@ -18082,6 +18248,13 @@
               "$ref": "#/components/schemas/WorkflowStepDto"
             }
           },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubtaskCountDto"
+            },
+            "description": "One entry for each fan-out step of the task, in the order of its\nsteps. Empty for a task with no fan-out step."
+          },
           "title": {
             "type": "string"
           },
@@ -18098,6 +18271,10 @@
               "null"
             ],
             "description": "Where the title came from when the user omitted it."
+          },
+          "tree_usage": {
+            "$ref": "#/components/schemas/TokenUsageDto",
+            "description": "The usage of the task and of each subtask below it, at each depth.\nEqual to the total of `usage` for a task with no subtask."
           },
           "updated_at": {
             "type": "string"
@@ -18374,6 +18551,20 @@
               }
             ]
           },
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parent of a subtask (`TaskDto.parent_id`)."
+          },
+          "parent_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The fan-out step of a subtask (`TaskDto.parent_step`)."
+          },
           "pr_url": {
             "type": [
               "string",
@@ -18420,8 +18611,26 @@
             },
             "description": "The columns of a task that has no goal here to read them from."
           },
+          "subtasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubtaskCountDto"
+            },
+            "description": "The subtasks of each fan-out step, counted (`TaskDto.subtasks`)."
+          },
           "title": {
             "type": "string"
+          },
+          "tree_usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokenUsageDto",
+                "description": "The usage of the task and of each subtask below it\n(`TaskDto.tree_usage`). A row of a task with no subtask leaves it out:\nit is equal to `usage`, and a page of rows stays small."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updated_at": {
             "type": "string"
@@ -18468,9 +18677,14 @@
         "description": "One column of a [`TaskRowDto`].",
         "required": [
           "id",
-          "title"
+          "title",
+          "form"
         ],
         "properties": {
+          "form": {
+            "$ref": "#/components/schemas/StepForm",
+            "description": "A daemon of the release before gives none: it has agent steps alone."
+          },
           "gates": {
             "type": "array",
             "items": {
@@ -18600,7 +18814,8 @@
         "type": "string",
         "description": "What a task in progress waits for on its step, after the agent of the step\npassed it. No agent of the task has work meanwhile.",
         "enum": [
-          "approval"
+          "approval",
+          "subtasks"
         ]
       },
       "TaskWorkflowContext": {

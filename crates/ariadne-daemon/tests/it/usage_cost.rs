@@ -1330,3 +1330,55 @@ async fn the_daemon_gives_past_usage_its_cost_when_it_starts() {
     assert_eq!(session.usage.cost_usd, Some(0.5));
     assert!(session.usage.cost_estimated);
 }
+
+/// `tree_usage` of a task is its own usage and the usage of each subtask
+/// below it, each counted once. `usage` stays its own
+/// (http-api-event-stream-and-usage, "Usage of a task with its subtasks").
+#[tokio::test]
+async fn a_tree_counts_each_subtask_once() {
+    use crate::subtasks::{fanned, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    h.complete_step(&task, &plan, "Two subtasks are planned.")
+        .await;
+    let mut sessions = vec![(plan.id.clone(), 100)];
+    for (item, input_tokens) in [(&first, 20), (&second, 3)] {
+        let build = session_at(&h, item, "build").await;
+        sessions.push((build.id, input_tokens));
+    }
+    for (session, input_tokens) in &sessions {
+        h.store
+            .upsert_session_usage(
+                session,
+                "/transcript.jsonl",
+                ariadne_core::TokenUsage {
+                    input_tokens: *input_tokens,
+                    output_tokens: 1,
+                    ..ariadne_core::TokenUsage::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    let parent: TaskDto = h.get(&format!("/v1/tasks/{}", task.id)).await;
+    assert_eq!(parent.usage.total.input_tokens, 100);
+    assert_eq!(parent.tree_usage.input_tokens, 123);
+    assert_eq!(parent.tree_usage.output_tokens, 3);
+    let child: TaskDto = h.get(&format!("/v1/tasks/{}", first.id)).await;
+    assert_eq!(child.tree_usage.input_tokens, 20);
+    assert_eq!(child.tree_usage, child.usage.total);
+
+    let page: Value = h.get(&format!("/v1/tasks?tree={}", task.id)).await;
+    let row = page["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == task.id.as_str())
+        .expect("the row of the parent");
+    assert_eq!(row["tree_usage"]["input_tokens"], 123);
+}

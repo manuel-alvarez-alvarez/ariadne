@@ -135,18 +135,20 @@ pub(crate) async fn listing(
                     statuses,
                     all,
                     step,
+                    tree,
+                    parent,
+                    top,
                     watch: _,
                 },
         } => {
-            task::list(
-                client,
-                goal.clone(),
-                *no_goal,
-                statuses,
-                *all,
-                step.as_deref(),
-            )
-            .await
+            let scope = task::Scope {
+                goal: goal.clone(),
+                no_goal: *no_goal,
+                tree: tree.clone(),
+                parent: parent.clone(),
+                top: *top,
+            };
+            task::list(client, scope, statuses, *all, step.as_deref()).await
         }
         Command::Workflow {
             command: workflow::WorkflowCommand::Ls,

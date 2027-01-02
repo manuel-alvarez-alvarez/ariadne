@@ -97,11 +97,12 @@ async fn admission_refuses_missing_context_dependencies_and_reserved_workflows()
             StatusCode::BAD_REQUEST,
             "unknown host",
         ),
+        // A dependency is of a subtask: a task with no parent has none.
         (
             "depends_on",
-            json!([]),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "unknown field",
+            json!(["01jabcdefghjkmnpqrstvwxyz0"]),
+            StatusCode::BAD_REQUEST,
+            "name its `parent_id`",
         ),
         ("agents", json!([]), StatusCode::BAD_REQUEST, "column"),
         (
@@ -118,11 +119,14 @@ async fn admission_refuses_missing_context_dependencies_and_reserved_workflows()
         assert_eq!(actual, status, "{field}: {text}");
         assert!(text.contains(reason), "{field}: {text}");
     }
+    // A task with no parent needs its repository. A subtask names none, so
+    // the field is optional in the request (goal-and-task-lifecycle,
+    // "Repository of a task").
     for field in ["repo_id"] {
         let mut body = valid.clone();
         body.as_object_mut().unwrap().remove(field);
         let (status, _) = h.send(post_json("/v1/tasks", body)).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
     assert!(
         h.store
@@ -376,14 +380,19 @@ async fn openapi_describes_goal_less_creation_and_task_columns() {
     assert!(properties["workflow"].is_object());
     assert_eq!(properties["steps"]["type"], "array");
     let request = &doc["components"]["schemas"]["CreateStandaloneTaskRequest"];
-    for field in ["repo_id", "agents"] {
-        assert!(
-            request["required"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(field))
-        );
-    }
+    // A subtask names no repository: its parent gives it.
+    assert!(
+        request["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("agents"))
+    );
+    assert!(
+        !request["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("repo_id"))
+    );
     assert!(
         !request["required"]
             .as_array()
@@ -397,7 +406,10 @@ async fn openapi_describes_goal_less_creation_and_task_columns() {
             .unwrap()
             .contains(&json!("step"))
     );
-    assert!(request["properties"].get("depends_on").is_none());
+    // The dependencies and the parent are of a subtask.
+    for field in ["depends_on", "parent_id", "parent_step"] {
+        assert!(request["properties"].get(field).is_some(), "{field}");
+    }
     assert!(
         doc["paths"]["/v1/tasks"]["get"]["parameters"]
             .as_array()

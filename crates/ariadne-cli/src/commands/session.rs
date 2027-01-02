@@ -98,6 +98,9 @@ pub(crate) enum SessionCommand {
         /// Filter by task id
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
         task: Option<String>,
+        /// Filter by a task and each subtask below it
+        #[arg(long, conflicts_with = "task", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        tree: Option<String>,
         /// Filter by goal id
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_ids))]
         goal: Option<String>,
@@ -222,6 +225,7 @@ pub(crate) async fn run(client: &Client, cmd: SessionCommand, format: Format) ->
         SessionCommand::Ls {
             agent,
             task,
+            tree,
             goal,
             pull_request,
             statuses,
@@ -242,6 +246,7 @@ pub(crate) async fn run(client: &Client, cmd: SessionCommand, format: Format) ->
                 ListOptions {
                     agent,
                     task,
+                    tree,
                     goal,
                     pull_request,
                     statuses,
@@ -383,6 +388,8 @@ pub(crate) async fn run(client: &Client, cmd: SessionCommand, format: Format) ->
 struct ListOptions {
     agent: Option<String>,
     task: Option<String>,
+    /// A task and each subtask below it.
+    tree: Option<String>,
     goal: Option<String>,
     pull_request: Option<String>,
     statuses: Vec<SessionStatus>,
@@ -428,6 +435,7 @@ fn sessions_path(options: &ListOptions, cursor: Option<&str>) -> Result<String> 
             agent: options.agent.clone(),
             goal: options.goal.clone(),
             task: options.task.clone(),
+            tree: options.tree.clone(),
             pull_request: options.pull_request.clone(),
             status: one_of(&options.statuses),
             seat: options.seat,
@@ -492,6 +500,7 @@ fn next_session_command(options: &ListOptions, cursor: &str) -> String {
     push_option(&mut args, "--agent", options.agent.as_deref());
     push_option(&mut args, "--goal", options.goal.as_deref());
     push_option(&mut args, "--task", options.task.as_deref());
+    push_option(&mut args, "--tree", options.tree.as_deref());
     push_option(&mut args, "--pull-request", options.pull_request.as_deref());
     if let Some(status) = one_of(&options.statuses) {
         push_option(&mut args, "--status", Some(status.as_str()));
@@ -700,6 +709,7 @@ pub(crate) async fn list(
     let SessionCommand::Ls {
         agent,
         task,
+        tree,
         goal,
         pull_request,
         statuses,
@@ -720,6 +730,7 @@ pub(crate) async fn list(
     let mut options = ListOptions {
         agent: agent.clone(),
         task: task.clone(),
+        tree: tree.clone(),
         goal: goal.clone(),
         pull_request: pull_request.clone(),
         statuses: statuses.clone(),
@@ -737,13 +748,16 @@ pub(crate) async fn list(
     page_listing(client, &options, format).await
 }
 
-/// The goal and task of `options`, as full ids on `client`.
+/// The goal, the task and the tree of `options`, as full ids on `client`.
 async fn resolve_scope(client: &Client, options: &mut ListOptions) -> Result<()> {
     if let Some(goal) = &options.goal {
         options.goal = Some(resolve::id(client, Kind::Goal, goal).await?);
     }
     if let Some(task) = &options.task {
         options.task = Some(resolve::id(client, Kind::Task, task).await?);
+    }
+    if let Some(tree) = &options.tree {
+        options.tree = Some(resolve::id(client, Kind::Task, tree).await?);
     }
     Ok(())
 }
@@ -877,6 +891,7 @@ mod tests {
         ListOptions {
             agent: None,
             task: None,
+            tree: None,
             goal: None,
             pull_request: None,
             statuses: Vec::new(),
@@ -945,6 +960,7 @@ mod tests {
             agent: Some("codex-acp".into()),
             goal: Some("01GOAL".into()),
             task: Some("01TASK".into()),
+            tree: None,
             pull_request: Some("01PR".into()),
             statuses: vec![SessionStatus::Idle],
             seat: Some(Seat::Agent),
@@ -975,6 +991,24 @@ mod tests {
         assert_eq!(
             sessions_path(&options, None).unwrap(),
             "/v1/sessions?pull_request=01PR"
+        );
+    }
+
+    /// `--tree` reaches the daemon, which narrows to the task and each
+    /// subtask below it. The command of the next page keeps it.
+    #[test]
+    fn a_tree_reaches_its_own_query_parameter() {
+        let options = ListOptions {
+            tree: Some("01TASK".into()),
+            ..options()
+        };
+        assert_eq!(
+            sessions_path(&options, None).unwrap(),
+            "/v1/sessions?tree=01TASK"
+        );
+        assert_eq!(
+            next_session_command(&options, "more"),
+            "ariadne session ls --tree 01TASK --cursor more"
         );
     }
 

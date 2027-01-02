@@ -71,7 +71,8 @@ import { type ConsoleSubject, useWebConsole } from "@/features/sessions/web-cons
 import { skillsQueryOptions } from "@/features/skills/queries"
 import { useEveryTaskPage, useTaskLists } from "@/features/tasks/queries"
 import { useDaemonIdentities, withoutWorkerCopies } from "@/features/tasks/source-host"
-import { CreateTaskDialog } from "@/features/tasks/task-form-dialog"
+import { type SubtaskPlace, useSubtaskPlace } from "@/features/tasks/subtasks"
+import { CreateSubtaskDialog, CreateTaskDialog } from "@/features/tasks/task-form-dialog"
 import { workflowsQueryOptions } from "@/features/workflows/queries"
 import { useConnection } from "@/hooks/use-connection"
 import {
@@ -161,6 +162,11 @@ export function CommandPalette({
    * closes.
    */
   const [newTaskGoal, setNewTaskGoal] = useState<HostRow<GoalDto> | null>(null)
+  // The task of the open panel, while it takes a subtask: in progress on its
+  // fan-out step. It is read on the host of its `?host=`, whatever the pick.
+  const subtaskPlace = useSubtaskPlace(panelHost, open && panel?.kind === "task" ? panel.id : null)
+  /** The place that the form of a new subtask is open for, with its host. */
+  const [newSubtask, setNewSubtask] = useState<(SubtaskPlace & { host: Host }) | null>(null)
 
   /** A pick always closes the palette; what it then does is the argument. */
   function run(action: () => void) {
@@ -231,6 +237,20 @@ export function CommandPalette({
                       the letter-spacing this slot gives a chord. */}
                   <CommandShortcut className="max-w-[40%] truncate tracking-normal">
                     {openGoal.title}
+                  </CommandShortcut>
+                </CommandItem>
+              ) : null}
+              {subtaskPlace ? (
+                <CommandItem
+                  value="New subtask"
+                  keywords={["create", "add", subtaskPlace.task.title]}
+                  onSelect={() => run(() => setNewSubtask({ ...subtaskPlace, host: panelHost }))}
+                >
+                  <ListPlusIcon />
+                  New subtask
+                  {/* Which task it would be a subtask of. */}
+                  <CommandShortcut className="max-w-[40%] truncate tracking-normal">
+                    {subtaskPlace.task.title}
                   </CommandShortcut>
                 </CommandItem>
               ) : null}
@@ -357,6 +377,20 @@ export function CommandPalette({
             const target = taskPanelFrom(pathname, search, task.id, newTaskGoal.host)
             void navigate(target, { replace: target.replace })
           }}
+        />
+      ) : null}
+      {newSubtask ? (
+        <CreateSubtaskDialog
+          host={newSubtask.host}
+          parent={newSubtask}
+          open
+          onOpenChange={(dialogOpen) => dialogOpen || setNewSubtask(null)}
+          // The panel of the new subtask takes the place of that of its parent.
+          onCreated={(task) =>
+            void navigate(taskPanelFrom(pathname, search, task.id, newSubtask.host), {
+              replace: true,
+            })
+          }
         />
       ) : null}
     </>

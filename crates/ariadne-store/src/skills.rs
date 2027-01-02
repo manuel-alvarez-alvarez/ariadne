@@ -473,10 +473,40 @@ impl Store {
         .bind(name)
         .fetch_one(&mut *tx)
         .await?;
+        // The agents of a task with no goal count while the task has not
+        // ended (skills-and-staffed-agents, "Delete of a skill that a task
+        // names").
+        let own: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM task_agent_skills tas
+             JOIN task_agents ta ON ta.id = tas.agent_id
+             JOIN tasks t ON t.id = ta.task_id
+             WHERE tas.skill_name = ? AND t.goal_id IS NULL
+               AND t.status NOT IN ('finished', 'cancelled')",
+        )
+        .bind(name)
+        .fetch_one(&mut *tx)
+        .await?;
+        let agents = agents + own;
         if agents > 0 {
             let plural = if agents == 1 { "agent" } else { "agents" };
             return Err(StoreError::Conflict(format!(
                 "skill {name} is still loaded by {agents} {plural}"
+            )));
+        }
+        // The saved steps of a task name the skills of its subtasks to come.
+        let tasks: i64 = sqlx::query_scalar(
+            "SELECT COUNT(DISTINCT s.task_id) FROM remote_task_steps s
+             JOIN tasks t ON t.id = s.task_id
+             WHERE EXISTS (SELECT 1 FROM json_each(s.skills) WHERE value = ?)
+               AND t.status NOT IN ('finished', 'cancelled')",
+        )
+        .bind(name)
+        .fetch_one(&mut *tx)
+        .await?;
+        if tasks > 0 {
+            let plural = if tasks == 1 { "task" } else { "tasks" };
+            return Err(StoreError::Conflict(format!(
+                "skill {name} is still named by the saved steps of {tasks} {plural}"
             )));
         }
         let goals: i64 = sqlx::query_scalar(

@@ -20,6 +20,7 @@ pub(crate) mod goals;
 mod pull_requests;
 mod quiet;
 mod starts;
+mod subtasks;
 mod sweeps;
 mod tasks;
 

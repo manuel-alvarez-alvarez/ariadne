@@ -582,9 +582,29 @@ pub struct Task {
     /// On a linked goal, the id of the far task on the goal's daemon that
     /// this task runs.
     pub origin_task_id: Option<String>,
+    /// The task that this one is a subtask of. None for a task with no
+    /// parent.
+    pub parent_id: Option<String>,
+    /// The fan-out step of the parent that the subtask belongs to.
+    pub parent_step: Option<String>,
+    /// The place of the subtask among the subtasks of its parent, in the
+    /// order of their creation.
+    pub subtask_ordinal: Option<i64>,
 }
 
 impl Task {
+    /// Whether the agent of its fan-out step passed it, and the task waits
+    /// for the end of each subtask of that step (workflows, "Pass of a
+    /// fan-out step").
+    pub fn waits_for_subtasks(&self) -> bool {
+        self.wait() == Some(TaskWait::Subtasks)
+    }
+
+    /// Whether the task is a subtask of another one.
+    pub fn is_subtask(&self) -> bool {
+        self.parent_id.is_some()
+    }
+
     /// The gate that `step` of this task checks before an approval: a `landed`
     /// gate is the one of the landing of the task (workflows, "Rules of a
     /// landing step"). None where the step has no such gate, or one that this
@@ -704,6 +724,24 @@ pub struct AgentSession {
 }
 
 impl AgentSession {
+    /// Whether this is the session of a step agent of a task: one on the
+    /// `agent` seat, or the agent of a fan-out step, which has the
+    /// `orchestrator` seat on its task (workflows, "Subflow of a fan-out
+    /// step").
+    pub fn is_step_agent(&self) -> bool {
+        match self.seat() {
+            Some(Seat::Agent) => true,
+            Some(Seat::Orchestrator) => self.orchestrates_task(),
+            _ => false,
+        }
+    }
+
+    /// Whether this is the session of the orchestrator of a task: the agent
+    /// of a fan-out step. The orchestrator of a goal has no task.
+    pub fn orchestrates_task(&self) -> bool {
+        self.seat() == Some(Seat::Orchestrator) && self.task_id.is_some()
+    }
+
     /// Whether this session has said anything since the launch it is in.
     ///
     /// `last_activity_at` is stamped by what the agent reports and by the
@@ -1202,6 +1240,10 @@ pub struct GoalStep {
     /// none, one, or `approved` with a second one. Read through
     /// [`Task::gate_of`] and [`GoalStep::needs_approval`].
     pub gates: String,
+    /// The steps of each subtask of a fan-out step, as the task saved them.
+    /// None for each other step, and for a column of a goal.
+    #[sqlx(skip)]
+    pub subflow: Option<Vec<GoalStep>>,
 }
 
 impl GoalStep {
@@ -1224,10 +1266,17 @@ impl GoalStep {
         self.gates().is_ok_and(|gates| gates.contains(&gate))
     }
 
-    /// The row of an agent step with no subflow, which is what the engine
-    /// runs. Its goal comes with the insert.
+    /// Whether each subtask of the step runs a subflow: the step is a fan-out
+    /// step (workflows, "Forms of a step").
+    pub fn fans_out(&self) -> bool {
+        self.subflow.is_some()
+    }
+
+    /// The row of an agent step, with no subflow. Its task or its goal comes
+    /// with the insert.
     pub(crate) fn of(ordinal: usize, step: &ariadne_core::workflow::WorkflowStep) -> Self {
         Self {
+            subflow: None,
             goal_id: String::new(),
             ordinal: ordinal as i64,
             id: step.id.clone(),

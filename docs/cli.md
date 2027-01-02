@@ -1211,6 +1211,40 @@ ariadne task inspect <task-id>
 ariadne goal inspect <goal-id>
 ```
 
+### Work with subtasks
+
+A task on a step with a `subflow` has subtasks
+([A step with subtasks](workflows.md#a-step-with-subtasks)). The agent of that
+step creates them, and you can create one too while the task is on that step.
+`task create --parent <task-id>` needs `--title`, and one `--agent` for each
+step of the subflow. The parent gives the repository, the workflow and the
+branch, so `--repo`, `--workflow` and `--base` are refused. `--depends-on` names
+other subtasks of the same parent. `--parent-step` names the fan-out step, and
+the default is the step that the parent is on:
+
+```sh
+ariadne task create --parent <task-id> --title "Add the search index" \
+    --depends-on <subtask-id> --agent develop=codex-acp:<model-id> \
+    --agent review=claude-acp:<model-id>
+```
+
+`task ls` prints each subtask below its parent, with its title indented. After
+the step of a parent, it prints how many subtasks of that step ended, such as
+`plan 1/3 · 1 failed`. `--top` lists only the tasks with no parent, `--parent
+<id>` only the subtasks of one task, and `--tree <id>` a task with each subtask
+below it. `session ls` and `events` take `--tree <id>` too:
+
+```sh
+ariadne task ls --top
+ariadne task ls --parent <task-id>
+ariadne session ls --tree <task-id>
+ariadne events -f --tree <task-id>
+```
+
+`task inspect` prints the parent of a subtask, the line `waits for: subtasks
+(1/2)` of a task that waits, and one line for each subtask. `task cancel` on a
+task with subtasks says how many subtasks it cancels with the task.
+
 `attach --step <id>` opens the console of that column's agent, live or not;
 left out, it is the task's current column. `--seat agent` names the same
 seat every stepped session carries, on `task attach`, `task logs` and

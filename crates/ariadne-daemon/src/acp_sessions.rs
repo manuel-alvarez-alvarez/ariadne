@@ -40,6 +40,7 @@ pub(crate) struct Filter {
     agent: Option<String>,
     goal: Option<String>,
     task: Option<String>,
+    tree: Option<String>,
     pull_request: Option<String>,
     status: Option<ariadne_core::SessionStatus>,
     seat: Option<Seat>,
@@ -76,6 +77,13 @@ impl Filter {
             Some(cursor) => Some(Cursor::decode(cursor).ok_or(QueryError::InvalidCursor)?),
             None => None,
         };
+        if query.task.is_some() && query.tree.is_some() {
+            return Err(QueryError::InvalidFilter(
+                "`task` and `tree` cannot both be set: `task` keeps one task, and `tree` \
+                 keeps it with its subtasks"
+                    .into(),
+            ));
+        }
         let all = query.all.unwrap_or(false);
         let since = bound("since", &query.since)?;
         let until = bound("until", &query.until)?;
@@ -87,6 +95,7 @@ impl Filter {
             agent: query.agent.clone(),
             goal: query.goal.clone(),
             task: query.task.clone(),
+            tree: query.tree.clone(),
             pull_request: query.pull_request.clone(),
             status: query.status,
             seat: query.seat,
@@ -134,6 +143,7 @@ impl Filter {
             rows: SessionFilter {
                 goal_id: self.goal.clone(),
                 task_id: self.task.clone(),
+                tree_id: self.tree.clone(),
                 pull_request_id: self.pull_request.clone(),
                 status: self.status,
                 live_only: self.live_only(),

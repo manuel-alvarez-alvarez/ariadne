@@ -97,6 +97,24 @@ pub(crate) fn system_prompt(seat: Seat, skills: &[Skill], skills_dir: Option<&Pa
     with_skills(seat, default_system_prompt(seat), skills, skills_dir)
 }
 
+/// The system layer of the agent of a step: the agent's seat text, with the
+/// user as the requester where the task has no orchestrator
+/// (prompts-and-simplified-technical-english, "Requester by the parent of a
+/// task"), then the supplements and the index as [`system_prompt`] builds
+/// them. The agent of a fan-out step has this text too, until the orchestrator
+/// has a seat text of a step of its own.
+pub(crate) fn step_system_prompt(
+    user_requester: bool,
+    skills: &[Skill],
+    skills_dir: Option<&Path>,
+) -> String {
+    let text = match user_requester {
+        true => ariadne_store::defaults::user_requester_system_prompt(),
+        false => default_system_prompt(Seat::Agent),
+    };
+    with_skills(Seat::Agent, text, skills, skills_dir)
+}
+
 /// The seat whose text a session beside a request runs under
 /// (reviewing-a-request, babysitting-a-request-by-hand): a keeper's is the
 /// keeper's, an explainer's is its own (explanations), and every other one is
@@ -286,6 +304,18 @@ fn column_lines(steps: &[GoalStep]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// What the briefing of the agent of fan-out step `step` adds: the workflow
+/// of its subtasks by name, then one line for each step of the subflow
+/// (planning-a-goal, "Content of the orchestrator briefing").
+pub(crate) fn subflow_briefing(workflow: &str, step: &GoalStep, subflow: &[GoalStep]) -> String {
+    format!(
+        "Workflow of the subtasks: {workflow}/{}\n\
+         Each subtask runs these steps. Staff one agent on each step:\n{}",
+        step.id,
+        column_lines(subflow)
+    )
 }
 
 /// What an orchestrator that has gone quiet is nudged with.
@@ -607,6 +637,25 @@ fn step_skills(task: &Task, step: &GoalStep) -> String {
     }
 }
 
+/// What the agent of a fan-out step is told when a subtask of the step
+/// failed: the subtask, the reason, and the three answers it has (workflows,
+/// "Failed subtask of a fan-out step").
+pub(crate) fn subtask_failed_notice(subtask: &Task, reason: Option<&str>) -> String {
+    let reason = reason
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or("The subtask gave no reason.");
+    format!(
+        "The subtask \"{}\" ({}) failed.\nReason: {}\n\n\
+         Retry it with `retry_task`, or change it with `update_task` and then retry it, \
+         or cancel it with `cancel_task`. The step ends when each subtask is finished or \
+         cancelled.",
+        subtask.title,
+        subtask.id,
+        fence(reason)
+    )
+}
+
 /// The briefing of the one agent of a task with no workflow: the task, where it
 /// works, and the two calls that end it. The task has no column, so the text
 /// names none. `base` is the base in effect of the task.
@@ -673,6 +722,17 @@ pub(crate) fn agent_resume(template: &str, task: &Task, step: &GoalStep) -> Stri
     )
 }
 
+/// What the agent of a fan-out step is nudged with before it passed the step:
+/// the resume of the orchestrator (prompts-and-simplified-technical-english,
+/// "Resume of the orchestrator"). It says to read the subtasks and to go on,
+/// and it does not say to ask an open question again.
+pub(crate) fn orchestrator_step_resume(task: &Task, step: &GoalStep) -> String {
+    render(
+        "Not a new request: continue \"{task_title}\" at {step_title}. Read the subtasks with `list_tasks`. Make the call that ends the column, or go on. Write no reply about this nudge.",
+        &[("task_title", &task.title), ("step_title", &step.title)],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -733,6 +793,9 @@ mod tests {
             base_branch: None,
             landing: "merge".into(),
             wait: None,
+            parent_id: None,
+            parent_step: None,
+            subtask_ordinal: None,
             worktree_path: Some("/worktrees/task-eng".into()),
             stalled: 0,
             merge_commit: None,
@@ -758,6 +821,7 @@ mod tests {
             ranks: ranks.into(),
             session: None,
             gates: "[]".into(),
+            subflow: None,
         }
     }
 

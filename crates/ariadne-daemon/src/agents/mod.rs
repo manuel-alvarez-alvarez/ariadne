@@ -58,6 +58,11 @@ pub struct SpawnCtx {
     /// puts it between the seat text and the index
     /// (prompts-and-simplified-technical-english). Empty for none.
     pub skill_supplements: String,
+    /// Whether the requester of the session is the user (becomes
+    /// `ARIADNE_REQUESTER=user`): the agent of a task with no parent and no
+    /// goal (prompts-and-simplified-technical-english, "Requester by the
+    /// parent of a task").
+    pub user_requester: bool,
     /// What each specification tool whose skill it loads sets in its
     /// environment (specification-tools).
     pub tool_env: Vec<(String, String)>,
@@ -783,6 +788,9 @@ pub(crate) fn base_env(ctx: &SpawnCtx) -> Vec<(String, String)> {
     }
     if let Some(explanation) = &ctx.explanation_id {
         env.push(("ARIADNE_EXPLANATION_ID".into(), explanation.clone()));
+    }
+    if ctx.user_requester {
+        env.push(("ARIADNE_REQUESTER".into(), "user".into()));
     }
     env.extend(ctx.tool_env.iter().cloned());
     env

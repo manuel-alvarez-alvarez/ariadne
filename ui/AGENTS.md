@@ -241,11 +241,14 @@ src/
   features/
     command-palette/ ⌘K: search over every entity, plus the actions
     goals/         the goals board (its `Group` control, goal lines and sections,
-                   and the order of its `Tree` in `task-tree.ts`;
+                   the order of its `Tree` in `task-tree.ts`, and the subtasks
+                   under their parent in `subtasks.ts`;
                    the row and its columns are `task-row.tsx` and
                    `board-columns.tsx` of tasks/), the attention strip, the goal panel,
                    and the attention count the shell shows everywhere else
-    tasks/         the task panel: facts, steps, diff, sessions, history. Its
+    tasks/         the task panel: facts, steps, diff, sessions, history, and
+                   the subtasks of a task with a fan-out step
+                   (`task-subtasks.tsx`, the rules in `subtasks.ts`). Its
                    Diff tab and the pull request panel's Changes tab are one
                    worktree browser (`worktree-browser.tsx`, its reads in
                    `worktree-queries.ts`): a tree of the change's files and one
@@ -646,7 +649,7 @@ cached sessions lists" and the requirements after it):
 | `goal_deleted` | remove `goals.detail`, invalidate `goals.lists`, every task and session key, and `attention.lists` |
 | `plan_document_updated` | write the document into `goals.plan`, unless a newer revision is there; a read under way is started again instead |
 | `task_created` | patch `tasks.detail`, invalidate `tasks.lists` |
-| `task_updated` | patch `tasks.detail`, patch the short row into the loaded pages of every cached `tasks.lists` entry it belongs in (the `live` entry takes no task whose cached `goals.detail` is completed or cancelled; refetch one in a read or marked stale), invalidate `attention.lists`; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
+| `task_updated` | patch `tasks.detail`, patch the short row into the loaded pages of every cached `tasks.lists` entry it belongs in (the `live` entry takes no task whose cached `goals.detail` is completed or cancelled, and a subtask only while the cached task with no parent of its tree has not ended; refetch one in a read or marked stale), invalidate `attention.lists`; the end of a task with no parent, and a new start of an ended one that has subtasks, also invalidates the `live` entries, which leave out its subtasks; a transition on the event also invalidates `tasks.transitions`, `tasks.diff`, `tasks.tree` and `tasks.file` — a transition can be the task landing, and the diff answers for the merge commit once there is one |
 | `task_deleted` | `dropTask`: remove `tasks.detail`, invalidate `tasks.lists`, `goals.lists`, every session key and `attention.lists` |
 | `task_branch_updated` | invalidate `tasks.diff`, `tasks.tree` and `tasks.file` for the task — a commit in the author's worktree, with nothing about the task row itself changed |
 | `explanation_updated` | write the explanation into `tasks.explanation` or `pullRequests.explanation` of its subject; a read under way is started again instead |

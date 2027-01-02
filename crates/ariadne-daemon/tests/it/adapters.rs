@@ -22,6 +22,7 @@ fn ctx_with_flags(run_dir: PathBuf, extra_flags: Vec<String>) -> SpawnCtx {
         system_prompt: "SYSTEM PROMPT".into(),
         skill_index: "SKILL INDEX".into(),
         skill_supplements: "SKILL SUPPLEMENTS".into(),
+        user_requester: false,
         tool_env: Vec::new(),
         skills_dir: None,
         initial_prompt: "DO THE TASK".into(),

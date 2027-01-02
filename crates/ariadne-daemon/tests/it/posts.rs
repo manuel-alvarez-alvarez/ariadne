@@ -327,3 +327,87 @@ async fn a_post_from_a_legacy_mirror_task_to_its_orchestrator_is_refused() {
         "{message}"
     );
 }
+
+/// The address `orchestrator` of a subtask is the agent of its fan-out step,
+/// in its parent. That agent posts to a column of its subtask, a sibling
+/// posts to a sibling, and a task of another tree is refused
+/// (posts-to-a-session, "Orchestrator of a post", "Targets that a post
+/// refuses").
+#[tokio::test]
+async fn a_subtask_posts_to_the_agent_of_the_step() {
+    use crate::subtasks::{APPROVED_FAN, fanned, subtask, task_on};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    h.complete_step(&task, &plan, "Two subtasks are planned.")
+        .await;
+    let build = session_at(&h, &first, "build").await;
+    let sibling = session_at(&h, &second, "build").await;
+
+    // The subtask reaches the agent of `plan`.
+    let uri = format!("/v1/tasks/{}/posts", first.id);
+    let (status, said) = h
+        .send(as_session(
+            &uri,
+            &build.id,
+            post("orchestrator", "Which table holds the notes?"),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&said));
+    eventually(TIMEOUT, "the post to reach the agent of plan", || async {
+        h.prompted(&plan).contains("Which table holds the notes?")
+    })
+    .await;
+
+    // The agent of `plan` reaches a column of its subtask.
+    let (status, said) = h
+        .send(as_session(
+            &uri,
+            &plan.id,
+            post("build", "The table is notes."),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&said));
+    eventually(TIMEOUT, "the answer to reach the subtask", || async {
+        h.prompted(&build).contains("The table is notes.")
+    })
+    .await;
+
+    // A sibling is in the same tree.
+    let (status, said) = h
+        .send(as_session(
+            &format!("/v1/tasks/{}/posts", second.id),
+            &build.id,
+            post("build", "I changed the schema."),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&said));
+    eventually(TIMEOUT, "the post to reach the sibling", || async {
+        h.prompted(&sibling).contains("I changed the schema.")
+    })
+    .await;
+
+    // A task of another tree is refused, and the refusal says why.
+    let other = task_on(&h, "approved-fan", APPROVED_FAN, &["plan", "validate"]).await;
+    let said = refusal(
+        &h,
+        &format!("/v1/tasks/{}/posts", other.id),
+        &build.id,
+        "plan",
+    )
+    .await;
+    assert!(said.contains("a task of another tree"), "{said}");
+
+    // A task with no parent has no orchestrator to post to.
+    let said = refusal(
+        &h,
+        &format!("/v1/tasks/{}/posts", task.id),
+        &plan.id,
+        "orchestrator",
+    )
+    .await;
+    assert!(!said.is_empty());
+}

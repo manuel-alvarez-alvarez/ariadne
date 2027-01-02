@@ -15,6 +15,10 @@
  *
  * A task still pending is in no column yet, so nothing is current; a
  * finished task has been through every one.
+ *
+ * The node of a fan-out step also counts its subtasks: `2/5 subtasks`, those
+ * that are finished or cancelled of all of them, and the failed ones where
+ * there is one.
  */
 
 import { CheckIcon } from "lucide-react"
@@ -24,6 +28,7 @@ import { AgentSummary } from "@/features/models/agent-summary"
 import { cn } from "@/lib/format"
 import { APPROVAL_META, needsApproval, waitsForYou } from "./approval"
 import { stepAgent, stepTitle } from "./steps"
+import { subtaskCount } from "./subtasks"
 import { SessionLink } from "./task-sessions"
 
 export type StepState = "done" | "current" | "ahead"
@@ -121,6 +126,9 @@ export function WorkflowSteps({ task, steps }: { task: TaskDto; steps: WorkflowS
             {needsApproval(step) && !waiting ? (
               <span className="text-muted-foreground">Gate: approved</span>
             ) : null}
+            {step.subflow ? (
+              <span className="text-muted-foreground">{subtasksOf(task, step.id)}</span>
+            ) : null}
             {agent ? (
               <span className="flex w-full min-w-0 flex-col items-center gap-0.5 px-2">
                 {step.session ? (
@@ -148,6 +156,12 @@ export function WorkflowSteps({ task, steps }: { task: TaskDto; steps: WorkflowS
       })}
     </ol>
   )
+}
+
+/** What the node of a fan-out step says of its subtasks: `2/5 subtasks · 1 failed`. */
+function subtasksOf(task: Pick<TaskDto, "subtasks">, step: string): string {
+  const { done = 0, all = 0, failed = 0 } = subtaskCount(task, step) ?? {}
+  return `${done}/${all} subtasks${failed > 0 ? ` · ${failed} failed` : ""}`
 }
 
 export function stepState(

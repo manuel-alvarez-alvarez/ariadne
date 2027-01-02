@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::remote_tasks::{SavedStepRow, step_tree};
 use crate::sessions::LIVE_STATUSES;
 use crate::{
     AgentUsage, GoalStep, RemoteTaskContext, Result, SourceTaskReference, Store, Task, TaskAgent,
@@ -63,6 +64,12 @@ pub struct TaskListParts {
     pub workflows: HashMap<String, String>,
     /// As [`Store::task_steps`] answers it, for each task in `workflows`.
     pub steps: HashMap<String, Vec<GoalStep>>,
+    /// The subtasks of each fan-out step, counted, for each task that has
+    /// such a step.
+    pub subtasks: HashMap<String, Vec<crate::SubtaskCount>>,
+    /// What each task and the subtasks below it spent. A task whose tree
+    /// spent nothing has no entry.
+    pub tree_usage: HashMap<String, ariadne_core::TokenUsage>,
 }
 
 /// A column saved on a task of its own, under the id of that task.
@@ -70,7 +77,7 @@ pub struct TaskListParts {
 struct SavedStep {
     task_id: String,
     #[sqlx(flatten)]
-    step: GoalStep,
+    row: SavedStepRow,
 }
 
 impl Store {
@@ -206,17 +213,21 @@ impl Store {
         .collect();
 
         let saved: Vec<SavedStep> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT task_id, '' AS goal_id, ordinal, id, title, description, skills, ranks,
-                    session, gates
+            "SELECT task_id, fan_out, '' AS goal_id, ordinal, id, title, description, skills,
+                    ranks, session, gates
                FROM remote_task_steps WHERE task_id IN ({IDS}) ORDER BY task_id, ordinal"
         )))
         .bind(&ids)
         .fetch_all(self.r())
         .await?;
-        let mut saved_steps: HashMap<String, Vec<GoalStep>> = HashMap::new();
-        for SavedStep { task_id, step } in saved {
-            saved_steps.entry(task_id).or_default().push(step);
+        let mut saved_rows: HashMap<String, Vec<SavedStepRow>> = HashMap::new();
+        for SavedStep { task_id, row } in saved {
+            saved_rows.entry(task_id).or_default().push(row);
         }
+        let saved_steps: HashMap<String, Vec<GoalStep>> = saved_rows
+            .into_iter()
+            .map(|(task_id, rows)| (task_id, step_tree(rows)))
+            .collect();
         let goal_ids = ids_json(tasks.iter().filter_map(|task| task.goal_id.as_deref()));
         let goal_columns: Vec<GoalStep> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT * FROM goal_steps WHERE goal_id IN ({IDS}) ORDER BY goal_id, ordinal"
@@ -232,7 +243,7 @@ impl Store {
                 .push(step);
         }
         // A task's own columns come before those of its goal.
-        let steps = tasks
+        let steps: HashMap<String, Vec<GoalStep>> = tasks
             .iter()
             .filter(|task| workflows.contains_key(&task.id))
             .filter_map(|task| {
@@ -242,7 +253,12 @@ impl Store {
             })
             .collect();
 
+        let subtasks = self.subtask_counts(tasks, &steps).await?;
+        let tree_usage = self.usage_of_trees(&ids).await?;
+
         Ok(TaskListParts {
+            subtasks,
+            tree_usage,
             unplaced: unplaced.into_iter().collect(),
             references: references.into_iter().map(|r| (r.id.clone(), r)).collect(),
             base_branches,

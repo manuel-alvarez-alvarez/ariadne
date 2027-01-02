@@ -107,6 +107,45 @@ steps:
     ranks: [frontier]
 ```
 
+The agent of such a step is the orchestrator of the subtasks. It works in the
+worktree of the task, as each other step agent does, and it has the task tools
+of an orchestrator. A task with such a step runs on the daemon that made it, and
+so does each subtask: a create that names another host is refused.
+
+The step runs in this order:
+
+1. The agent creates one subtask for each part, with its ticket, its staffing
+   and its dependencies. It gives one agent for each step of the `subflow`. No
+   subtask starts yet.
+2. The agent calls `complete_step`. That call passes the step, and the task then
+   waits for its subtasks. Where the step has the `approved` gate, your approval
+   is the pass.
+3. Each subtask starts when its dependencies are finished. It gets a branch and
+   a worktree of its own, cut from the branch of its parent.
+4. A step of the `subflow` with the `landed` gate squashes the subtask onto the
+   branch of its parent. Where the repository has a remote, the agent of the
+   subtask pushes the squash to that branch there first. It then fast-forwards
+   the branch in the worktree of the parent. A file of the parent that blocks
+   the fast-forward holds the subtask on that step, and the refusal says so.
+5. The daemon ends the step when each subtask is `finished` or `cancelled`. A
+   step with no subtask ends at its pass.
+
+A failed subtask does not end the step. The daemon tells the agent of the step
+one time, with the title of the subtask and the reason. That agent retries the
+subtask, changes and retries it, or cancels it. While the task waits, the agent
+is not nudged, and `complete_step` is refused. `fail_step` moves the task to the
+step before, and leaves each subtask as it is.
+
+When the task comes back to the step, its agent is briefed again and can add
+subtasks. Each earlier subtask still counts.
+
+A task and its subtasks are one tree. A cancel of a task cancels each subtask
+below it that has not ended. A delete takes the subtasks with it, and is refused
+while one of them has not ended. The end of a task removes the worktree of each
+subtask and deletes no branch. A skill that the saved steps of an open task name
+cannot be deleted. See [Work with subtasks](cli.md#work-with-subtasks) for the
+commands.
+
 ### A parallel step
 
 A step with `parallel` has two members or more, and one agent works each
@@ -158,9 +197,10 @@ includes this one. An included workflow cannot be deleted.
 
 ### What does not run yet
 
-This release reads, checks, saves and shows each form above. It does not yet
-run a `subflow`, a `parallel` list, or an `include`. A goal or a task on a
-workflow with one of them is refused, and the refusal names the part.
+This release reads, checks, saves and shows each form above. A task runs a
+`subflow`. No task runs a `parallel` list or an `include` yet, and no goal runs
+a `subflow`. A goal or a task on a workflow with a part that it cannot run is
+refused, and the refusal names the part.
 
 ### A document of an earlier release
 

@@ -8,7 +8,9 @@
  *
  * A task with no workflow has no step to mark: the cell names the model of its
  * one agent instead. A review or babysit is named by its operation beside the
- * mark of its one column, at every width and in every state.
+ * mark of its one column, at every width and in every state. A fan-out step
+ * has the count of its subtasks beside its mark, `<done>/<all>`, once it has
+ * one (desktop-app, "Mark of a fan-out step").
  *
  * Each mark's tooltip says what the step is and who works it, which only the
  * whole task has (`useLookedAtTask`). The marks sit inside the row's link, so
@@ -71,6 +73,26 @@ function marksLayout(count: number) {
   return { ...best, mark: MARK_REM / full }
 }
 
+/** The subtasks of one fan-out step, counted by the daemon. */
+type SubtaskCount = NonNullable<TaskRowDto["subtasks"]>[number]
+
+/** The subtasks of each fan-out step that has one, by the id of the step. */
+export function stepCounts(task: Pick<TaskRowDto, "subtasks">): Map<string, SubtaskCount> {
+  return new Map(
+    (task.subtasks ?? []).filter((count) => count.all > 0).map((count) => [count.step, count]),
+  )
+}
+
+/** A count as its mark shows it: a finished or cancelled subtask is done. */
+const countText = (count: SubtaskCount) => `${count.done}/${count.all}`
+/** What a count takes beside its mark, in rem: its figures of 10 px and the space before them. */
+const countRem = (count: SubtaskCount) => countText(count).length * 0.375 + 0.125
+
+/** The width, in rem, that the subtask counts of a task take beside its marks. */
+export function countsWidth(task: Pick<TaskRowDto, "subtasks">): number {
+  return [...stepCounts(task).values()].reduce((width, count) => width + countRem(count), 0)
+}
+
 /** The width, in rem, that the marks of a workflow of `count` steps take at their full size. */
 export function pipelineWidth(count: number): number {
   if (count === 0) return 0
@@ -78,16 +100,29 @@ export function pipelineWidth(count: number): number {
   return perLine * rem
 }
 
-/** The grid of the marks and the lines between them; `--room` is the width they may take. */
-function marksStyle(count: number): CSSProperties {
+/** The width of one mark, from the unit of its grid. */
+const dotWidth = (mark: number) => `calc(var(--unit) * ${mark})`
+
+/**
+ * The grid of the marks and the lines between them; `--room` is the width they
+ * may take, less `--counts`. `beside` is the width of the count that stands
+ * beside each mark, in rem: the column of that mark is as much wider.
+ */
+function marksStyle(count: number, beside: readonly number[], counts: number): CSSProperties {
   const { lines, perLine, rem, mark } = marksLayout(count)
   const link = `calc(var(--unit) * ${1 - mark})`
-  const dot = `calc(var(--unit) * ${mark})`
+  const dot = dotWidth(mark)
   const tracks = (marks: number) =>
     marks > 1 ? `${dot} repeat(${marks - 1}, ${link} ${dot})` : dot
+  const column = (index: number) => (beside[index] ? `calc(${dot} + ${beside[index]}rem)` : dot)
   return {
     "--unit": `min(var(--room) / ${perLine}, ${rem}rem)`,
-    gridTemplateColumns: tracks(perLine),
+    "--counts": `${counts}rem`,
+    gridTemplateColumns: beside.some(Boolean)
+      ? Array.from({ length: perLine }, (_, index) =>
+          index > 0 ? `${link} ${column(index)}` : column(index),
+        ).join(" ")
+      : tracks(perLine),
     gridTemplateRows: tracks(lines),
   } as CSSProperties
 }
@@ -121,6 +156,19 @@ function GateSign() {
       aria-hidden
       className="absolute -top-px -right-px size-2/5 rounded-full bg-foreground ring-1 ring-background"
     />
+  )
+}
+
+/** The count of the subtasks of a fan-out step: those that ended of all of them. */
+function StepCount({ step, count }: { step: string; count: SubtaskCount }) {
+  return (
+    <span
+      data-step-count={step}
+      style={{ width: `${countRem(count)}rem` }}
+      className="shrink-0 pl-0.5 text-[0.625rem] leading-none whitespace-nowrap text-foreground tabular-nums"
+    >
+      {countText(count)}
+    </span>
   )
 }
 
@@ -161,21 +209,37 @@ export function Pipeline({
   const operation = task.operation ? OPERATION_NAMES[task.operation] : undefined
   const waiting = waitsForYou(task)
   const name = operation ?? (waiting ? APPROVAL_META.label.toLowerCase() : steps[current]?.title)
-  const { perLine } = marksLayout(steps.length)
+  const { lines, perLine, mark } = marksLayout(steps.length)
+  const counts = stepCounts(task)
+  const widths = steps.map((step) => {
+    const count = counts.get(step.id)
+    return count ? countRem(count) : 0
+  })
+  // Marks on several lines share their columns, so no count has room beside
+  // its mark: the counts then stand after the marks.
+  const inline = lines === 1
+  const beside = inline ? widths : []
   return (
     <>
       <ol
         aria-label="Workflow steps"
-        style={marksStyle(steps.length)}
+        style={marksStyle(
+          steps.length,
+          beside,
+          widths.reduce((all, width) => all + width, 0),
+        )}
         className={cn(
-          "grid shrink-0 items-center [--room:100cqw]",
+          "grid shrink-0 items-center [--room:calc(100cqw_-_var(--counts))]",
           // From this width on the name of the step stands beside the marks.
-          !operation && current >= 0 && "@min-[60rem]/board:[--room:calc(100cqw-4rem)]",
+          !operation &&
+            current >= 0 &&
+            "@min-[60rem]/board:[--room:calc(100cqw_-_4rem_-_var(--counts))]",
         )}
       >
         {steps.map((step, index) => {
           const state = stepState(task, index, current)
           const place = markPlace(index, perLine)
+          const count = counts.get(step.id)
           return (
             <Fragment key={step.id}>
               {index > 0 && (
@@ -193,7 +257,7 @@ export function Pipeline({
                 aria-current={state === "current" ? "step" : undefined}
                 data-step-state={state}
                 style={place.mark}
-                className="flex min-w-0"
+                className={cn("flex min-w-0", beside[index] && "items-center")}
               >
                 <Tooltip>
                   <TooltipTrigger
@@ -201,8 +265,11 @@ export function Pipeline({
                     aria-label={step.title}
                     render={
                       <span
+                        // Beside a count, the mark keeps the width of the others.
+                        style={beside[index] ? { width: dotWidth(mark) } : undefined}
                         className={cn(
-                          "flex aspect-square min-h-0 w-full items-center justify-center rounded-full",
+                          "flex aspect-square min-h-0 items-center justify-center rounded-full",
+                          beside[index] ? "shrink-0" : "w-full",
                           "relative",
                           state === "current" && waiting ? "bg-status-warn" : MARK[state],
                         )}
@@ -216,14 +283,26 @@ export function Pipeline({
                     <span className="font-medium">{step.title}</span>
                     {step.description ? <span>{step.description}</span> : null}
                     {needsApproval(step) ? <span>Needs your approval</span> : null}
+                    {count ? (
+                      <span>
+                        Subtasks: {count.done} of {count.all} done, {count.failed} failed
+                      </span>
+                    ) : null}
                     <AgentLines looked={looked} host={host} step={step} steps={steps} />
                   </TooltipContent>
                 </Tooltip>
+                {count && inline ? <StepCount step={step.id} count={count} /> : null}
               </li>
             </Fragment>
           )
         })}
       </ol>
+      {inline
+        ? null
+        : steps.map((step) => {
+            const count = counts.get(step.id)
+            return count ? <StepCount key={step.id} step={step.id} count={count} /> : null
+          })}
       {name !== undefined && (
         <span
           data-step-name

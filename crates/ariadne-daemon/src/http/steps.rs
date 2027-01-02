@@ -8,7 +8,7 @@ use ariadne_api::tasks::{
     ApproveStepRequest, CompleteStepRequest, FailStepRequest, SendBackRequest, TaskDto,
 };
 use ariadne_core::workflow::StepGate;
-use ariadne_core::{Actor, Seat, TaskStatus};
+use ariadne_core::{Actor, TaskStatus};
 use ariadne_store::{GoalStep, PassedCompletion, Task, failure_target};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -18,7 +18,7 @@ use super::tasks::{invalid_merge_commit, valid_merge_commit};
 pub(super) async fn current_agent(state: &AppState, ctx: &CallCtx, task: &Task) -> ApiResult<()> {
     let refused = || ApiError::forbidden("only the current column's agent can make this call");
     let session = ctx.session.as_ref().ok_or_else(refused)?;
-    if session.seat() != Some(Seat::Agent) || session.task_id.as_deref() != Some(&task.id) {
+    if !session.is_step_agent() || session.task_id.as_deref() != Some(&task.id) {
         return Err(refused());
     }
     let agent_id = session.task_agent_id.as_deref().ok_or_else(refused)?;
@@ -78,6 +78,11 @@ async fn check_gate(
                      complete without it to land the commits",
                 ));
             }
+            if matches!(gate, Some(StepGate::Merged))
+                && let Some(parent) = branched_parent(state, task).await?
+            {
+                on_parent_branch(state, task, &parent, None).await?;
+            }
         }
         Some(StepGate::Committed) => {
             let worktree = task
@@ -110,6 +115,7 @@ async fn check_gate(
             let sha = merge_commit
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| gate_failed("provide the merge commit on the base branch"))?;
+            let parent = branched_parent(state, task).await?;
             let branch = state.store.task_base_branch(task).await?;
             let goal = state.store.task_goal(task).await?;
             let remote = match repo.forge.as_ref() {
@@ -132,21 +138,31 @@ async fn check_gate(
                             "merge gate could not fetch the remote base; checking its current ref"
                         );
                     }
-                    format!("refs/remotes/{remote}/{branch}")
+                    Some(format!("refs/remotes/{remote}/{branch}"))
                 }
-                None => branch.clone(),
+                // With no remote, the local branch of the parent is the base
+                // of a subtask, and the check below reads it.
+                None if parent.is_some() => None,
+                None => Some(branch.clone()),
             };
-            if !git.is_ancestor(path, sha, &base).await.unwrap_or(false)
-                || !git
-                    .is_ancestor(path, &task.branch, &base)
-                    .await
-                    .unwrap_or(false)
+            if let Some(base) = &base
+                && (!git.is_ancestor(path, sha, base).await.unwrap_or(false)
+                    || !git
+                        .is_ancestor(path, &task.branch, base)
+                        .await
+                        .unwrap_or(false))
             {
                 let fix = remote.map_or_else(
                     || format!("push HEAD:{branch} to the base branch and try again"),
                     |remote| format!("push HEAD:{branch} to {remote} and try again"),
                 );
                 return Err(gate_failed(fix));
+            }
+            // A subtask lands on the branch of its parent in this checkout
+            // too, where a fetched branch holds the landing or not (workflows,
+            // "Local branch of the parent at a landing gate").
+            if let Some(parent) = &parent {
+                on_parent_branch(state, task, parent, Some(sha)).await?;
             }
             verified_merge_commit = Some(sha.to_string());
         }
@@ -170,6 +186,49 @@ async fn check_gate(
     Ok(verified_merge_commit)
 }
 
+/// The parent of `task` where it has a branch. A parent with no branch gives
+/// its subtask no condition at a landing gate.
+async fn branched_parent(state: &AppState, task: &Task) -> ApiResult<Option<Task>> {
+    Ok(state
+        .store
+        .parent_of(task)
+        .await?
+        .filter(|parent| !parent.branch.is_empty()))
+}
+
+/// Check that the local branch of `parent` holds the branch of its subtask
+/// `task`, and the commit `sha` where the completion names one.
+async fn on_parent_branch(
+    state: &AppState,
+    task: &Task,
+    parent: &Task,
+    sha: Option<&str>,
+) -> ApiResult<()> {
+    let repo = state.store.get_repository(&task.repo_id).await?;
+    let path = std::path::Path::new(&repo.path);
+    let git = &state.launcher.git;
+    let base = state.store.task_base_branch(task).await?;
+    let local = format!("refs/heads/{base}");
+    let mut held = git
+        .is_ancestor(path, &task.branch, &local)
+        .await
+        .unwrap_or(false);
+    if let Some(sha) = sha {
+        held = held && git.is_ancestor(path, sha, &local).await.unwrap_or(false);
+    }
+    if held {
+        return Ok(());
+    }
+    let place = parent
+        .worktree_path
+        .as_deref()
+        .map_or_else(String::new, |path| format!(", in the worktree {path}"));
+    Err(gate_failed(format!(
+        "the local branch {base} of the parent task does not hold the landing; \
+         fast-forward {base} to it{place}, and try again"
+    )))
+}
+
 #[utoipa::path(post, path = "/v1/tasks/{id}/step/complete", tag = "tasks",
     request_body = CompleteStepRequest,
     params(("id" = String, Path, description = "task id")),
@@ -184,6 +243,9 @@ pub(super) async fn complete(
     let task = state.store.get_task(&id).await?;
     current_agent(&state, &ctx, &task).await?;
     working(&task, &req.reason)?;
+    if task.waits_for_subtasks() {
+        return Err(ApiError::conflict(WAITS_FOR_SUBTASKS));
+    }
     if let Some(sha) = req.merge_commit.as_deref()
         && !valid_merge_commit(sha)
     {
@@ -221,6 +283,16 @@ pub(super) async fn complete(
         let task = state
             .store
             .wait_for_approval(&id, &step.id, &req.reason, &passed)
+            .await?;
+        state.notify_scheduler(&id);
+        return Ok(Json(task_dto_of(&state.store, task).await?));
+    }
+    // The agent of a fan-out step passes it, and the daemon ends it when each
+    // subtask ended (workflows, "Pass of a fan-out step").
+    if step.fans_out() {
+        let task = state
+            .store
+            .pass_fan_out_step(&id, &step.id, &req.reason)
             .await?;
         state.notify_scheduler(&id);
         return Ok(Json(task_dto_of(&state.store, task).await?));
@@ -376,6 +448,10 @@ pub(super) fn only_the_user(headers: &HeaderMap) -> ApiResult<()> {
 
 /// Why an agent's call is refused while its task waits for the user.
 pub(super) const WAITS: &str = "the task waits for the approval of the user";
+
+/// Why a completion is refused while the task waits for its subtasks.
+const WAITS_FOR_SUBTASKS: &str = "the task waits for its subtasks, and the daemon ends the step; \
+     retry or cancel a failed subtask, or send the work back with `fail_step`";
 
 fn working(task: &Task, reason: &str) -> ApiResult<()> {
     if task.status() != TaskStatus::InProgress {

@@ -17,6 +17,21 @@ pub struct TaskDto {
     pub step: Option<String>,
     pub id: String,
     pub goal_id: Option<String>,
+    /// The id of the task that this subtask belongs to. Null for a task with
+    /// no parent.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub parent_id: Option<String>,
+    /// The fan-out step of the parent that the subtask belongs to. Null for
+    /// a task with no parent.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub parent_step: Option<String>,
+    /// One entry for each fan-out step of the task, in the order of its
+    /// steps. Empty for a task with no fan-out step.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub subtasks: Vec<SubtaskCountDto>,
     #[serde(default)]
     pub workflow: Option<String>,
     #[serde(default)]
@@ -89,6 +104,11 @@ pub struct TaskDto {
     pub reason: Option<String>,
     /// What the agents of this task have spent between them.
     pub usage: TaskUsageDto,
+    /// The usage of the task and of each subtask below it, at each depth.
+    /// Equal to the total of `usage` for a task with no subtask.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub tree_usage: TokenUsageDto,
     pub created_at: String,
     pub updated_at: String,
     /// The host the task runs on: `local` for a task on the goal's own
@@ -111,6 +131,20 @@ pub struct TaskDto {
     /// until then.
     #[serde(default)]
     pub host_pending: bool,
+}
+
+/// The subtasks of one fan-out step of a task, counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SubtaskCountDto {
+    /// The id of the fan-out step.
+    #[schema(example = "plan")]
+    pub step: String,
+    /// The number of the subtasks of the step.
+    pub all: u64,
+    /// Those that are `finished` or `cancelled`.
+    pub done: u64,
+    /// Those that are `failed`.
+    pub failed: u64,
 }
 
 /// The host of a task that names none: the goal's own daemon.
@@ -337,11 +371,21 @@ pub struct TaskListQuery {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_goal: bool,
     /// List the tasks of the goals that are planning or active, ended tasks
-    /// too, and the tasks with no goal that are pending, ready or in progress.
+    /// too, and each tree whose task with no goal and no parent is pending,
+    /// ready or in progress, with each subtask of it, ended ones too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live: bool,
     /// Filter by goal id.
     pub goal: Option<String>,
+    /// List the tasks with no parent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub top: bool,
+    /// List the subtasks of this task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// List this task and each subtask below it, at each depth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     /// Filter by status.
     pub status: Option<TaskStatus>,
     /// The task that runs this far task of another daemon (hosts), in whatever
@@ -370,6 +414,15 @@ pub struct TaskRowDto {
     /// Absent for a task with no goal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal_id: Option<String>,
+    /// The parent of a subtask (`TaskDto.parent_id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// The fan-out step of a subtask (`TaskDto.parent_step`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_step: Option<String>,
+    /// The subtasks of each fan-out step, counted (`TaskDto.subtasks`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtasks: Vec<SubtaskCountDto>,
     pub title: String,
     pub status: TaskStatus,
     /// The column the task is in while it is `in_progress`.
@@ -414,6 +467,11 @@ pub struct TaskRowDto {
     pub stacked_on: Vec<String>,
     /// What the agents of this task have spent between them.
     pub usage: TokenUsageDto,
+    /// The usage of the task and of each subtask below it
+    /// (`TaskDto.tree_usage`). A row of a task with no subtask leaves it out:
+    /// it is equal to `usage`, and a page of rows stays small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree_usage: Option<TokenUsageDto>,
     pub created_at: String,
     pub updated_at: String,
     /// The latest RFC 3339 activity of a session of this task, ended sessions included.
@@ -447,6 +505,10 @@ fn is_local_host(host: &str) -> bool {
 pub struct TaskRowStepDto {
     pub id: String,
     pub title: String,
+    /// A daemon of the release before gives none: it has agent steps alone.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub form: crate::workflows::StepForm,
     /// The column whose session this one shares.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
@@ -513,11 +575,16 @@ impl TaskRowDto {
                 .map(|step| TaskRowStepDto {
                     id: step.id,
                     title: step.title,
+                    form: step.form,
                     session: step.session,
                     gates: step.gates,
                 })
                 .collect(),
             usage: task.usage.total,
+            tree_usage: (!task.subtasks.is_empty()).then_some(task.tree_usage),
+            parent_id: task.parent_id,
+            parent_step: task.parent_step,
+            subtasks: task.subtasks,
             host_daemon_id: Some(task.host_daemon_id).filter(|id| id != daemon_id),
             execution_context: task.execution_context.map(|context| TaskRowContext {
                 execution_owner: context.execution_owner,
@@ -850,7 +917,25 @@ pub struct CreateStandaloneTaskRequest {
     pub title: Option<String>,
     #[serde(default)]
     pub description: String,
-    pub repo_id: String,
+    /// The repository of the task. Required for a task with no parent. A
+    /// subtask works in the repository of its parent, and a create that
+    /// names one beside `parent_id` is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    /// The task that this one is a subtask of. The parent is `in_progress`
+    /// on a fan-out step; the subtask runs the subflow of that step, lands
+    /// by `merge` on the branch of the parent, and takes no `workflow`,
+    /// `repo_id`, `base_branch` or `host` of its own. Its title is required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    /// The fan-out step of the parent that the subtask belongs to. Omitted
+    /// = the step that the parent is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_step: Option<String>,
+    /// Ids of the subtasks of the same parent that must finish before this
+    /// one starts. Only a subtask takes dependencies here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<String>,
     /// The workflow the task runs. Omitted or null = no workflow: `agents`
     /// holds exactly one agent with no `step`, and its step calls end the task.
     #[serde(default)]

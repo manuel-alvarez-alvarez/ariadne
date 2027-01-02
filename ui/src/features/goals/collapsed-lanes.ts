@@ -1,9 +1,12 @@
 /**
- * Which goals and which sections of the board are folded away, remembered
- * across reloads. A lane is a goal by its id, or a section by `state:<id>`.
+ * Which goals, which sections and which parents of the board are folded away,
+ * remembered across reloads (desktop-app, "Saved folds of the tasks board"). A
+ * lane is a goal by its id, a section by `state:<id>`, or the subtasks of a
+ * parent by `task:<id>`.
  *
  * The board has an opinion of its own — a finished goal opens collapsed, as
- * the one-line summary in its header — so "collapsed" is not a set of ids but
+ * the one-line summary in its header, and so does a finished or cancelled
+ * parent — so "collapsed" is not a set of ids but
  * two of them: the lanes the user folded away, and the lanes the user opened
  * *against* that opinion. Anything in neither takes the board's default. A
  * single set could not tell "never touched" from "deliberately expanded", and

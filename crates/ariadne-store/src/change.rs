@@ -33,6 +33,8 @@ pub enum Change {
     TaskDeleted {
         id: String,
         goal_id: Option<String>,
+        /// The parent of a deleted subtask.
+        parent_id: Option<String>,
     },
     SessionCreated(AgentSession),
     SessionUpdated(AgentSession),

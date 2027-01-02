@@ -192,8 +192,13 @@ export function goalSummary(tasks: readonly TaskRowDto[]): string {
 
 /**
  * The tasks with no goal, in the order the daemon listed them, each a group
- * of one row but for a review or babysit under its original task: narrowed by the board's active-only toggle and its title search
- * the way the goals are.
+ * of one row but for a review or babysit under its original task, and for a
+ * subtask under its parent: narrowed by the board's active-only toggle and its
+ * title search the way the goals are.
+ *
+ * The search keeps each task whose title has the text, with the tasks above
+ * it. It narrows the goals and not their tasks, so it leaves each subtask
+ * below a task of a goal.
  */
 export function goallessTasks<T extends TaskRowDto>(
   rows: readonly HostRow<T>[],
@@ -201,10 +206,22 @@ export function goallessTasks<T extends TaskRowDto>(
   query: string,
 ): HostRow<T>[] {
   const needle = query.trim().toLowerCase()
-  return rows.filter(
-    (row) =>
-      !row.goal_id &&
-      (!activeOnly || !hasEnded(row.status)) &&
-      (!needle || row.title.toLowerCase().includes(needle)),
-  )
+  const shown = rows.filter((row) => !row.goal_id && (!activeOnly || !hasEnded(row.status)))
+  if (!needle) return shown
+  const loaded = new Map(rows.map((row) => [`${row.host}\n${row.id}`, row]))
+  const parentOf = (row: HostRow<T>) =>
+    row.parent_id ? loaded.get(`${row.host}\n${row.parent_id}`) : undefined
+  /** The task and each loaded task above it; the daemon refuses a cycle. */
+  const upFrom = (row: HostRow<T>) => {
+    const way = [row]
+    for (let up = parentOf(row); up && !way.includes(up); up = parentOf(up)) way.push(up)
+    return way
+  }
+  const kept = new Set<HostRow<T>>()
+  for (const row of shown) {
+    const way = upFrom(row)
+    if (way.at(-1)?.goal_id) kept.add(row)
+    else if (row.title.toLowerCase().includes(needle)) for (const one of way) kept.add(one)
+  }
+  return shown.filter((row) => kept.has(row))
 }

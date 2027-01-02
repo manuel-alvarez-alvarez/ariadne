@@ -1508,3 +1508,59 @@ async fn a_wait_is_in_the_task_event() {
     assert_eq!(ended.task.wait, None);
     assert_eq!(ended.task.status, TaskStatus::Finished);
 }
+
+/// A stream with `tree` carries the events of the task and of each subtask,
+/// one created after the stream opened too, and each carries its `parent_id`.
+/// `task` with `tree` is refused (http-api-event-stream-and-usage, "Tree
+/// filter", "Events of a subtask").
+#[tokio::test]
+async fn a_tree_stream_has_its_subtasks() {
+    use crate::subtasks::{APPROVED_FAN, fanned, subtask, task_on};
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let refused = h
+        .error(
+            get(&format!(
+                "/v1/events/stream?task={}&tree={}",
+                task.id, task.id
+            )),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    for filter in ["task", "tree"] {
+        assert!(refused.error.message.contains(filter), "{refused:?}");
+    }
+
+    let mut body = h
+        .stream(get(&format!("/v1/events/stream?tree={}", task.id)))
+        .await;
+    expect_sse(&mut body, "heartbeat").await;
+    // A task of another tree is not in the stream: the next event is the
+    // subtask.
+    task_on(&h, "approved-fan", APPROVED_FAN, &["plan", "validate"]).await;
+    let item = subtask(&h, &task, &plan, "Write the store").await;
+    // The sessions of the tree are in the stream too, so read to the event
+    // of the task.
+    let created = loop {
+        let (name, payload) = common::parse_sse(&next_sse_message(&mut body).await);
+        assert_ne!(name, "task_updated", "an event of a task came first");
+        if name == "task_created" {
+            break payload;
+        }
+    };
+    assert_eq!(created["id"], item.id);
+    assert_eq!(created["parent_id"], task.id);
+    // The parent is told at each change of a subtask.
+    let updated = loop {
+        let (name, payload) = common::parse_sse(&next_sse_message(&mut body).await);
+        assert_ne!(
+            name, "task_created",
+            "a task of another tree is in the stream"
+        );
+        if name == "task_updated" {
+            break payload;
+        }
+    };
+    assert_eq!(updated["task"]["id"], task.id);
+}

@@ -4963,6 +4963,11 @@ export interface components {
              * @example release/2.1
              */
             base_branch?: string | null;
+            /**
+             * @description Ids of the subtasks of the same parent that must finish before this
+             *     one starts. Only a subtask takes dependencies here.
+             */
+            depends_on?: string[];
             description?: string;
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
@@ -4970,7 +4975,24 @@ export interface components {
              *     best eligible host when the task can start.
              */
             host?: string | null;
-            repo_id: string;
+            /**
+             * @description The task that this one is a subtask of. The parent is `in_progress`
+             *     on a fan-out step; the subtask runs the subflow of that step, lands
+             *     by `merge` on the branch of the parent, and takes no `workflow`,
+             *     `repo_id`, `base_branch` or `host` of its own. Its title is required.
+             */
+            parent_id?: string | null;
+            /**
+             * @description The fan-out step of the parent that the subtask belongs to. Omitted
+             *     = the step that the parent is on.
+             */
+            parent_step?: string | null;
+            /**
+             * @description The repository of the task. Required for a task with no parent. A
+             *     subtask works in the repository of its parent, and a create that
+             *     names one beside `parent_id` is refused.
+             */
+            repo_id?: string | null;
             /** @description Omit or leave blank to start with a title from the description. */
             title?: string | null;
             /**
@@ -5131,7 +5153,7 @@ export interface components {
             event: "task_updated";
         } | {
             /** @description A task that ended was deleted, its sessions with it. */
-            data: components["schemas"]["DeletedDto"];
+            data: components["schemas"]["TaskDeletedDto"];
             /** @enum {string} */
             event: "task_deleted";
         } | {
@@ -7710,6 +7732,29 @@ export interface components {
             /** @description The commit the explicit result describes. */
             reviewed_sha?: string | null;
         };
+        /** @description The subtasks of one fan-out step of a task, counted. */
+        SubtaskCountDto: {
+            /**
+             * Format: int64
+             * @description The number of the subtasks of the step.
+             */
+            all: number;
+            /**
+             * Format: int64
+             * @description Those that are `finished` or `cancelled`.
+             */
+            done: number;
+            /**
+             * Format: int64
+             * @description Those that are `failed`.
+             */
+            failed: number;
+            /**
+             * @description The id of the fan-out step.
+             * @example plan
+             */
+            step: string;
+        };
         /**
          * @description Switch a session to another model or agent: the old session ends, and a
          *     new one starts on the same seat, on this pin, in a new conversation.
@@ -7847,6 +7892,15 @@ export interface components {
             head: string;
             task_id: string;
         };
+        /**
+         * @description Payload of `task_deleted`: the id of the gone task, and its parent where
+         *     it was a subtask.
+         */
+        TaskDeletedDto: {
+            id: string;
+            /** @description The parent of a deleted subtask. Null for a task with no parent. */
+            parent_id: string | null;
+        };
         TaskDto: {
             /**
              * @description The agents staffed on the task, one per column of its goal's
@@ -7904,6 +7958,16 @@ export interface components {
             merge_commit?: string | null;
             operation?: components["schemas"]["PrOperation"] | null;
             /**
+             * @description The id of the task that this subtask belongs to. Null for a task with
+             *     no parent.
+             */
+            parent_id: string | null;
+            /**
+             * @description The fan-out step of the parent that the subtask belongs to. Null for
+             *     a task with no parent.
+             */
+            parent_step: string | null;
+            /**
              * @description URL of the pull or merge request the task's landing step opened,
              *     once it has; null for a task landed directly. On a review or babysit task
              *     (one with an `operation`) that opened none, the request it works on, in
@@ -7938,11 +8002,21 @@ export interface components {
              */
             step?: string | null;
             steps?: components["schemas"]["WorkflowStepDto"][];
+            /**
+             * @description One entry for each fan-out step of the task, in the order of its
+             *     steps. Empty for a task with no fan-out step.
+             */
+            subtasks: components["schemas"]["SubtaskCountDto"][];
             title: string;
             /** @description The first agent session of a provisionally titled standalone task. */
             title_session_id?: string | null;
             /** @description Where the title came from when the user omitted it. */
             title_source?: string | null;
+            /**
+             * @description The usage of the task and of each subtask below it, at each depth.
+             *     Equal to the total of `usage` for a task with no subtask.
+             */
+            tree_usage: components["schemas"]["TokenUsageDto"];
             updated_at: string;
             /** @description What the agents of this task have spent between them. */
             usage: components["schemas"]["TaskUsageDto"];
@@ -8038,6 +8112,10 @@ export interface components {
             /** @description The latest RFC 3339 activity of a session of this task, ended sessions included. */
             last_activity_at?: string | null;
             operation?: components["schemas"]["PrOperation"] | null;
+            /** @description The parent of a subtask (`TaskDto.parent_id`). */
+            parent_id?: string | null;
+            /** @description The fan-out step of a subtask (`TaskDto.parent_step`). */
+            parent_step?: string | null;
             /** @description The pull or merge request of the task (`TaskDto.pr_url`). */
             pr_url?: string | null;
             /** @description Why the task ended, or why it waits (`TaskDto.reason`). */
@@ -8053,7 +8131,10 @@ export interface components {
             step?: string | null;
             /** @description The columns of a task that has no goal here to read them from. */
             steps?: components["schemas"]["TaskRowStepDto"][];
+            /** @description The subtasks of each fan-out step, counted (`TaskDto.subtasks`). */
+            subtasks?: components["schemas"]["SubtaskCountDto"][];
             title: string;
+            tree_usage?: components["schemas"]["TokenUsageDto"] | null;
             updated_at: string;
             /** @description What the agents of this task have spent between them. */
             usage: components["schemas"]["TokenUsageDto"];
@@ -8067,6 +8148,8 @@ export interface components {
         };
         /** @description One column of a [`TaskRowDto`]. */
         TaskRowStepDto: {
+            /** @description A daemon of the release before gives none: it has agent steps alone. */
+            form: components["schemas"]["StepForm"];
             /** @description The gates of the column, in the order of the document. */
             gates?: components["schemas"]["StepGate"][];
             id: string;
@@ -8119,7 +8202,7 @@ export interface components {
          *     passed it. No agent of the task has work meanwhile.
          * @enum {string}
          */
-        TaskWait: "approval";
+        TaskWait: "approval" | "subtasks";
         /** @description Saved workflow columns; catalog edits do not change these columns. */
         TaskWorkflowContext: {
             name: string;
@@ -9687,6 +9770,8 @@ export interface operations {
                 session?: string | null;
                 /** @description Filter by task id. */
                 task?: string | null;
+                /** @description Filter by a task and each subtask below it. Refused beside `task`. */
+                tree?: string | null;
                 /**
                  * @description Filter by goal id: every event whose session, or whose task, belongs
                  *     to that goal.
@@ -9730,6 +9815,11 @@ export interface operations {
                 goal?: string | null;
                 /** @description Only events belonging to this task. */
                 task?: string | null;
+                /**
+                 * @description Only events belonging to this task or to a subtask below it. Refused
+                 *     beside `task`.
+                 */
+                tree?: string | null;
                 /**
                  * @description The persistent daemon ID of a source daemon that follows this stream.
                  *     The stream also carries `source_post` frames (`SourcePostDto`): the
@@ -13056,6 +13146,8 @@ export interface operations {
                 goal?: string | null;
                 /** @description Filter by task id. */
                 task?: string | null;
+                /** @description Filter by a task and each subtask below it. Refused beside `task`. */
+                tree?: string | null;
                 /** @description Filter by pull request id. */
                 pull_request?: string | null;
                 /**
@@ -14036,11 +14128,18 @@ export interface operations {
                 no_goal?: boolean;
                 /**
                  * @description List the tasks of the goals that are planning or active, ended tasks
-                 *     too, and the tasks with no goal that are pending, ready or in progress.
+                 *     too, and each tree whose task with no goal and no parent is pending,
+                 *     ready or in progress, with each subtask of it, ended ones too.
                  */
                 live?: boolean;
                 /** @description Filter by goal id. */
                 goal?: string | null;
+                /** @description List the tasks with no parent. */
+                top?: boolean;
+                /** @description List the subtasks of this task. */
+                parent?: string | null;
+                /** @description List this task and each subtask below it, at each depth. */
+                tree?: string | null;
                 /** @description Filter by status. */
                 status?: components["schemas"]["TaskStatus"] | null;
                 /**

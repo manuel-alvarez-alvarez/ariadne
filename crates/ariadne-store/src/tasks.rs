@@ -38,6 +38,18 @@ pub struct TaskUpdate {
     pub agents: Option<Vec<NewTaskAgent>>,
     pub title: Option<String>,
     pub description: Option<String>,
+    /// The whole dependency set, replaced in the transaction of the edit: a
+    /// set that the store refuses saves no other field. A set equal to the
+    /// stored one changes nothing, so an edit of a failed task can send it.
+    pub depends_on: Option<Vec<String>>,
+}
+
+/// The tasks that a task can depend on: those of its goal, or the subtasks of
+/// its parent (goal-and-task-lifecycle, "Dependencies of a subtask").
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum DependencyScope<'a> {
+    Goal(&'a str),
+    Parent(&'a str),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -199,6 +211,15 @@ pub fn staffed_skills(
     Ok(skills)
 }
 
+/// Whether the agent of column `column` works a fan-out step: its own column,
+/// or one that runs in its session. Such an agent has the orchestrator seat
+/// (skills-and-staffed-agents, "The five seats").
+pub fn works_fan_out(steps: &[GoalStep], column: &str) -> bool {
+    steps
+        .iter()
+        .any(|s| s.fans_out() && (s.id == column || s.session.as_deref() == Some(column)))
+}
+
 /// The column whose agent works `step` (workflows): the column its `session:`
 /// key names, else `step` itself. A step that is no column of `steps` is its
 /// own.
@@ -324,9 +345,12 @@ impl Store {
             let staffed: Vec<String> = staffed.into_iter().collect();
             let missing = unstaffed_columns(steps, &staffed);
             if !missing.is_empty() {
+                let owner = match status.strip_prefix("a ") {
+                    Some(_) => format!("{status} starts with its whole staffing"),
+                    None => format!("the goal is {status}"),
+                };
                 return Err(StoreError::Invalid(format!(
-                    "the goal is {}, so every column needs an agent; none staffs {}",
-                    status,
+                    "{owner}, so every column needs an agent; none staffs {}",
                     missing.join(", ")
                 )));
             }
@@ -402,8 +426,11 @@ impl Store {
     ) -> Result<Task> {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
+        // A task that waits for its subtasks takes the failure of its step
+        // alone (workflows, "Step calls during the wait for subtasks").
         if task.status() != TaskStatus::InProgress
-            || task.wait.is_some()
+            || task.waits_for_approval()
+            || (task.waits_for_subtasks() && to != TaskStatus::Failed)
             || task.step.as_deref() != from_step
             || !matches!(to, TaskStatus::Finished | TaskStatus::Failed)
         {
@@ -474,7 +501,7 @@ impl Store {
         let mut tx = self.w().begin().await?;
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "tasks", task_id).await?;
         if task.status() != TaskStatus::InProgress
-            || task.wait.is_some()
+            || task.waits_for_approval()
             || !matches!(actor, Actor::Agent | Actor::Daemon)
             || reason.trim().is_empty()
         {
@@ -490,6 +517,13 @@ impl Store {
         let from = steps.iter().position(|s| Some(s) == task.step.as_ref());
         let to = steps.iter().position(|s| s == to_step);
         match (from, to) {
+            // The daemon ends the step of a task that waits for its subtasks,
+            // and the agent of the step can only send the work back.
+            (Some(from), Some(to)) if task.waits_for_subtasks() && to >= from => {
+                return Err(StoreError::Conflict(
+                    "the task waits for its subtasks; the daemon ends the step".into(),
+                ));
+            }
             (Some(from), Some(to)) => {
                 ariadne_core::state_machine::check_step_move(from, to, steps.len())
                     .map_err(|e| StoreError::Conflict(e.into()))?
@@ -687,7 +721,8 @@ impl Store {
             .await?;
 
         if !new.depends_on.is_empty() {
-            Self::insert_dependencies(&mut tx, &goal.id, &id, &new.depends_on).await?;
+            let scope = DependencyScope::Goal(&goal.id);
+            Self::insert_dependencies(&mut tx, scope, &id, &new.depends_on).await?;
         }
 
         tx.commit().await?;
@@ -762,15 +797,30 @@ impl Store {
         // Status is validated on the row inside the write transaction: a check
         // against the read pool could be stale by the time we hold the lock.
         let task: Task = Self::fetch_by_in_tx(&mut tx, "task", "task_index", task_id).await?;
-        let authorizing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r WHERE r.id=? AND (r.authorization_revision IS NOT NULL OR r.dependency_failure IS NOT NULL OR r.cancel_requested<>0 OR NOT EXISTS(SELECT 1 FROM goals g WHERE g.id=r.goal_id AND g.status IN ('planning','active'))))").bind(task_id).fetch_one(&mut *tx).await?;
+        let transition = Self::replace_dependencies_in_tx(&mut tx, &task, depends_on).await?;
+        tx.commit().await?;
+        let task = self.get_task(task_id).await?;
+        self.publish(Change::TaskUpdated { task, transition });
+        Ok(())
+    }
+
+    /// Replace the dependency set of `task` in the write transaction of the
+    /// caller. The move of a ready task back to pending is its to publish.
+    async fn replace_dependencies_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        task: &Task,
+        depends_on: &[String],
+    ) -> Result<Option<TaskTransition>> {
+        let task_id = task.id.as_str();
+        let authorizing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r WHERE r.id=? AND (r.authorization_revision IS NOT NULL OR r.dependency_failure IS NOT NULL OR r.cancel_requested<>0 OR NOT EXISTS(SELECT 1 FROM goals g WHERE g.id=r.goal_id AND g.status IN ('planning','active'))))").bind(task_id).fetch_one(&mut **tx).await?;
         if authorizing {
             return Err(StoreError::Conflict(
                 "dependencies cannot change after authorization or source cancellation".into(),
             ));
         }
-        if task.goal_id.is_none() && !depends_on.is_empty() {
+        if task.goal_id.is_none() && task.parent_id.is_none() && !depends_on.is_empty() {
             return Err(StoreError::Invalid(
-                "a goal-less task takes no dependencies".into(),
+                "a task with no goal and no parent takes no dependencies".into(),
             ));
         }
         if !depends_on.is_empty()
@@ -778,7 +828,7 @@ impl Store {
                 "SELECT EXISTS(SELECT 1 FROM remote_task_contexts WHERE task_id = ?)",
             )
             .bind(task_id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?
         {
             return Err(StoreError::Invalid(
@@ -793,45 +843,38 @@ impl Store {
         }
         sqlx::query("DELETE FROM task_dependencies WHERE task_id = ?")
             .bind(task_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
-        Self::insert_dependencies(
-            &mut tx,
-            task.goal_id.as_deref().unwrap_or_default(),
-            task_id,
-            depends_on,
-        )
-        .await?;
-        // A task that was already ready may need to wait again.
-        let transition = if task.status() == TaskStatus::Ready
-            && !depends_on.is_empty()
-            && task.host.is_none()
-        {
-            Some(
-                Self::transition_in_tx(
-                    &mut tx,
-                    &task,
-                    TaskStatus::Pending,
-                    Actor::Orchestrator,
-                    Some("dependencies changed"),
-                    None,
-                )
-                .await?,
-            )
-        } else {
-            None
+        let scope = match &task.parent_id {
+            Some(parent) => DependencyScope::Parent(parent),
+            None => DependencyScope::Goal(task.goal_id.as_deref().unwrap_or_default()),
         };
-        tx.commit().await?;
-        let task = self.get_task(task_id).await?;
-        self.publish(Change::TaskUpdated { task, transition });
-        Ok(())
+        Self::insert_dependencies(tx, scope, task_id, depends_on).await?;
+        // A task that was already ready may need to wait again.
+        Ok(
+            if task.status() == TaskStatus::Ready && !depends_on.is_empty() && task.host.is_none() {
+                Some(
+                    Self::transition_in_tx(
+                        tx,
+                        task,
+                        TaskStatus::Pending,
+                        Actor::Orchestrator,
+                        Some("dependencies changed"),
+                        None,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            },
+        )
     }
 
-    /// Validate deps exist, belong to `goal_id`, and introduce no cycle;
+    /// Validate deps exist, belong to `scope`, and introduce no cycle;
     /// insert them.
     pub(crate) async fn insert_dependencies(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-        goal_id: &str,
+        scope: DependencyScope<'_>,
         task_id: &str,
         depends_on: &[String],
     ) -> Result<()> {
@@ -839,16 +882,23 @@ impl Store {
             if dep == task_id {
                 return Err(StoreError::Invalid("a task cannot depend on itself".into()));
             }
-            let dep_goal: Option<String> =
-                sqlx::query_scalar("SELECT goal_id FROM task_index WHERE id = ?")
+            let dep_of: Option<(Option<String>, Option<String>)> =
+                sqlx::query_as("SELECT goal_id, parent_id FROM task_index WHERE id = ?")
                     .bind(dep)
                     .fetch_optional(&mut **tx)
                     .await?;
-            match dep_goal {
-                None => return Err(not_found("task", dep)),
-                Some(g) if g != goal_id => {
+            let Some((dep_goal, dep_parent)) = dep_of else {
+                return Err(not_found("task", dep));
+            };
+            match scope {
+                DependencyScope::Goal(goal_id) if dep_goal.as_deref() != Some(goal_id) => {
                     return Err(StoreError::Invalid(format!(
                         "dependency {dep} belongs to a different goal"
+                    )));
+                }
+                DependencyScope::Parent(parent) if dep_parent.as_deref() != Some(parent) => {
+                    return Err(StoreError::Invalid(format!(
+                        "dependency {dep} is no subtask of the same parent"
                     )));
                 }
                 _ => {}
@@ -856,11 +906,15 @@ impl Store {
         }
 
         // Cycle check over existing edges plus the new ones.
-        let rows: Vec<(String, String)> = sqlx::query_as(
+        let (column, owner) = match scope {
+            DependencyScope::Goal(goal_id) => ("goal_id", goal_id),
+            DependencyScope::Parent(parent) => ("parent_id", parent),
+        };
+        let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT td.task_id, td.depends_on_task_id FROM task_dependencies td
-             JOIN task_index t ON t.id = td.task_id WHERE t.goal_id = ?",
-        )
-        .bind(goal_id)
+             JOIN task_index t ON t.id = td.task_id WHERE t.{column} = ?"
+        )))
+        .bind(owner)
         .fetch_all(&mut **tx)
         .await?;
         let mut edges: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -1001,6 +1055,24 @@ impl Store {
             Self::check_step_staffing(&steps, task.landing(), agents, status)?;
             Self::restaff_agents_in_tx(&mut tx, id, agents).await?;
         }
+        // The dependencies change with the fields or not at all: a refused
+        // set leaves the title, the description and the staffing as they were.
+        let mut transition = None;
+        if let Some(depends_on) = &update.depends_on {
+            let mut stored: Vec<String> = sqlx::query_scalar(
+                "SELECT depends_on_task_id FROM task_dependencies WHERE task_id = ?",
+            )
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut wanted = depends_on.clone();
+            stored.sort();
+            wanted.sort();
+            wanted.dedup();
+            if stored != wanted {
+                transition = Self::replace_dependencies_in_tx(&mut tx, &task, depends_on).await?;
+            }
+        }
         sqlx::query("UPDATE remote_task_contexts SET revision = revision + 1 WHERE task_id = ? AND authorized_revision IS NULL").bind(id).execute(&mut *tx).await?;
         // An edit of the task takes the scheduled retry away: the person who
         // edited it decides when it runs again.
@@ -1030,7 +1102,7 @@ impl Store {
         let task = self.get_task(id).await?;
         self.publish(Change::TaskUpdated {
             task: task.clone(),
-            transition: None,
+            transition,
         });
         Ok(task)
     }
@@ -1083,12 +1155,42 @@ impl Store {
         }
         let transition =
             Self::transition_in_tx(&mut tx, &task, to, actor, reason, merge_commit).await?;
+        // A cancel takes each subtask that has not ended, down the tree, with
+        // its reason (goal-and-task-lifecycle, "Cancellation of a task with
+        // subtasks").
+        let mut taken = Vec::new();
+        if to == TaskStatus::Cancelled {
+            let mut parents = vec![task.id.clone()];
+            while let Some(parent) = parents.pop() {
+                let subtasks: Vec<Task> = sqlx::query_as(
+                    "SELECT * FROM tasks WHERE parent_id = ?
+                        AND status NOT IN ('finished', 'cancelled')
+                      ORDER BY subtask_ordinal, id",
+                )
+                .bind(&parent)
+                .fetch_all(&mut *tx)
+                .await?;
+                for subtask in subtasks {
+                    let cancelled =
+                        Self::transition_in_tx(&mut tx, &subtask, to, actor, reason, None).await?;
+                    parents.push(subtask.id.clone());
+                    taken.push(cancelled);
+                }
+            }
+        }
         tx.commit().await?;
         let task = self.get_task(id).await?;
         self.publish(Change::TaskUpdated {
             task: task.clone(),
             transition: Some(transition),
         });
+        for cancelled in taken {
+            let subtask = self.get_task(&cancelled.task_id).await?;
+            self.publish(Change::TaskUpdated {
+                task: subtask,
+                transition: Some(cancelled),
+            });
+        }
         Ok(task)
     }
 
@@ -1743,6 +1845,7 @@ mod tests {
             ranks: "[]".into(),
             session: None,
             gates: "[]".into(),
+            subflow: None,
         };
         let steps = [step(0, "develop"), step(1, "review"), step(2, "pr")];
         assert_eq!(

@@ -475,6 +475,14 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
         Change::AgentEventCreated(event) => event.session_id.clone(),
         _ => None,
     };
+    // A change of a subtask moves the counts of its parent, which is told
+    // after it (http-api-event-stream-and-usage, "Count of the subtasks in a
+    // read").
+    let parent = match &change {
+        Change::TaskCreated(task) | Change::TaskUpdated { task, .. } => task.parent_id.clone(),
+        Change::TaskDeleted { parent_id, .. } => parent_id.clone(),
+        _ => None,
+    };
     match fatten(store, change).await {
         Ok(event) => {
             debug!(kind = event.event.kind(), "publishing domain event");
@@ -485,6 +493,19 @@ async fn publish(store: &Store, change: Change, bus: &EventBus) {
                 bus.count_dropped(&session);
             }
             warn!(error = %e, "dropping domain event: loading its payload failed");
+        }
+    }
+    // A parent that a delete took with its subtask is gone, and says nothing.
+    if let Some(parent) = parent
+        && let Ok(task) = store.get_task(&parent).await
+    {
+        let change = Change::TaskUpdated {
+            task,
+            transition: None,
+        };
+        match fatten(store, change).await {
+            Ok(event) => bus.publish(event),
+            Err(e) => warn!(error = %e, "dropping domain event: loading its payload failed"),
         }
     }
     if let Some(id) = finished {
@@ -528,11 +549,15 @@ async fn fatten(store: &Store, change: Change) -> Result<BusEvent> {
             recorded: None,
             event: DomainEvent::PlanDocumentUpdated(plan_document_dto(document, None)),
         },
-        Change::TaskDeleted { id, goal_id } => BusEvent {
+        Change::TaskDeleted {
+            id,
+            goal_id,
+            parent_id,
+        } => BusEvent {
             goal_id,
             task_id: Some(id.clone()),
             recorded: None,
-            event: DomainEvent::TaskDeleted(DeletedDto { id }),
+            event: DomainEvent::TaskDeleted(ariadne_api::stream::TaskDeletedDto { id, parent_id }),
         },
         Change::TaskCreated(task) => {
             let (dto, keys) = task_event_of(store, task).await?;

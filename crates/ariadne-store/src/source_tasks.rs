@@ -98,8 +98,13 @@ impl Store {
         }
         Self::insert_source_reference_in_tx(&mut tx, &reference).await?;
         if !reference.goal_id.is_empty() {
-            Self::insert_dependencies(&mut tx, &reference.goal_id, &reference.id, dependencies)
-                .await?;
+            Self::insert_dependencies(
+                &mut tx,
+                crate::tasks::DependencyScope::Goal(&reference.goal_id),
+                &reference.id,
+                dependencies,
+            )
+            .await?;
         } else if !dependencies.is_empty() {
             return Err(StoreError::Invalid(
                 "a goal-less task takes no dependencies".into(),

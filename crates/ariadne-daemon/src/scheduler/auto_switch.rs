@@ -217,13 +217,28 @@ impl super::Scheduler {
 
     /// No switch is left for an exhausted column agent: its task fails, and
     /// an automatic retry is scheduled (scheduler-attention-and-watchdogs,
-    /// "Automatic retry").
+    /// "Automatic retry"). The task of a passed fan-out step does not
+    /// fail.
     async fn fail_exhausted_task(&mut self, session: &AgentSession) {
-        let (Some(task_id), Some(Seat::Agent), None) =
-            (&session.task_id, session.seat(), &session.pull_request_id)
-        else {
+        let (Some(task_id), true, None) = (
+            &session.task_id,
+            session.is_step_agent(),
+            &session.pull_request_id,
+        ) else {
             return;
         };
+        // A task that waits for its subtasks keeps its wait: the subtasks
+        // have the work, and the flag of the session tells the user
+        // (scheduler-attention-and-watchdogs, "Given-up orchestrator of a
+        // waiting task").
+        if self
+            .store
+            .get_task(task_id)
+            .await
+            .is_ok_and(|task| task.waits_for_subtasks())
+        {
+            return;
+        }
         self.fail_for_retry(
             task_id,
             "its session ran out of its model limit and no model is left to switch to",

@@ -496,6 +496,9 @@ pub(crate) enum Command {
         /// Only events of this task
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
         task: Option<String>,
+        /// Only events of this task and of each subtask below it
+        #[arg(long, conflicts_with = "task", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        tree: Option<String>,
         /// Only events of this agent session
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::session_ids))]
         session: Option<String>,

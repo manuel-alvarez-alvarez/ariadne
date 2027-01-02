@@ -777,3 +777,63 @@ async fn a_skill_takes_the_specification_scope() {
     assert_eq!(scope_of("coding"), "produce");
     assert!(scope_of("plain").is_null());
 }
+
+/// A skill that the saved subflow of an open task names stays, also before a
+/// subtask loads it. The end of the task frees it
+/// (skills-and-staffed-agents, "Delete of a skill that a task names").
+#[tokio::test]
+async fn a_skill_that_saved_steps_name_stays() {
+    use crate::subtasks::task_on;
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    h.store
+        .create_skill(NewSkill {
+            name: "api-design".into(),
+            scope: None,
+            document: "---\nname: api-design\ndescription: mine\n---\n".into(),
+        })
+        .await
+        .unwrap();
+    let document = "name: skilled-fan
+steps:
+  - id: plan
+    title: Plan
+    subflow:
+      - id: build
+        title: Build
+        skills: [api-design]
+  - id: validate
+    title: Validate
+";
+    let task = task_on(&h, "skilled-fan", document, &["plan", "validate"]).await;
+    session_at(&h, &task, "plan").await;
+
+    let refused = h
+        .error(delete("/v1/skills/api-design"), StatusCode::CONFLICT)
+        .await;
+    assert!(refused.error.message.contains("saved steps"), "{refused:?}");
+
+    let _: TaskDto = h
+        .json(
+            post(&format!("/v1/tasks/{}/cancel", task.id)),
+            StatusCode::OK,
+        )
+        .await;
+    // The workflow names the skill too, and the saved steps are a copy of
+    // it. With the workflow gone, only the ended task names the skill.
+    let (status, said) = h.send(delete("/v1/workflows/skilled-fan")).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&said)
+    );
+    let (status, said) = h.send(delete("/v1/skills/api-design")).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&said)
+    );
+}

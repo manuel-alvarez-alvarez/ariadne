@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
-import { screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { expect, it, vi } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
-import { aGoal, aModel, anEffort, aRepository, aSkill, aStep } from "@/test/fixtures"
+import type { TaskDto } from "@/api"
+import { aGoal, aModel, anEffort, aRepository, aSkill, aStep, aTask } from "@/test/fixtures"
 import { daemonFetch, jsonResponse, renderScreen } from "@/test/harness"
-import { CreateTaskDialog } from "./task-form-dialog"
+import { forgetHosts, LOCAL, stubHosts } from "@/test/hosts"
+import { pagedTasks } from "@/test/paged-tasks"
+import type { SubtaskPlace } from "./subtasks"
+import { CreateSubtaskDialog, CreateTaskDialog } from "./task-form-dialog"
+
+afterEach(() => forgetHosts())
 
 it("renders one staffing row for each workflow column", async () => {
   daemonFetch.mockImplementation(async (input) => {
@@ -123,4 +129,248 @@ it("shows no inputs for a column with session, and names the column whose agent 
   expect(screen.getByRole("button", { name: "Build runs on" })).toBeTruthy()
   expect(screen.queryByRole("button", { name: "Fix runs on" })).toBeNull()
   expect(screen.queryByLabelText("Fix skills")).toBeNull()
+})
+
+/**
+ * A task in progress on its fan-out step `plan`, and that step. Each subtask of
+ * it runs Build and Test, and Fix in the session of Build.
+ */
+function aPlace(overrides: Partial<TaskDto> = {}): SubtaskPlace {
+  const step = aStep({
+    id: "plan",
+    title: "Plan",
+    skills: ["orchestration"],
+    subflow: [
+      aStep({ id: "build", title: "Build", skills: ["coding"] }),
+      aStep({ id: "test", title: "Test", skills: ["testing"] }),
+      aStep({ id: "fix", title: "Fix", session: "build" }),
+    ],
+  })
+  const task = aTask({
+    id: "01JPARENT0000000000000001",
+    goal_id: null,
+    title: "Ship the widget",
+    status: "in_progress",
+    step: "plan",
+    steps: [aStep({ id: "specify", title: "Specify" }), step],
+    agents: [],
+    subtasks: [{ step: "plan", all: 0, done: 0, failed: 0 }],
+    ...overrides,
+  })
+  return { task, step }
+}
+
+/** The lists that the form reads, each empty. */
+const EMPTY = {
+  "/v1/models": [],
+  "/v1/skills": [],
+  "/v1/acp-agents": [],
+  "/v1/repositories": [],
+}
+
+it("staffs the steps of the subflow", async () => {
+  const model = aModel({
+    id: "codex-acp:gpt-5.5",
+    agent_id: "codex-acp",
+    efforts: [anEffort({ id: "high", default: true })],
+  })
+  const place = aPlace()
+  const created = aTask({
+    id: "01JSUBTASK000000000000001",
+    goal_id: null,
+    parent_id: place.task.id,
+    parent_step: "plan",
+    title: "Build the parser",
+  })
+  const seen = stubHosts(
+    {
+      local: {
+        ...EMPTY,
+        "/v1/models": [model],
+        "/v1/tasks": (_url: URL, request: Request) =>
+          request.method === "POST" ? jsonResponse(created, 201) : jsonResponse({ ...pageOf([]) }),
+      },
+    },
+    [LOCAL],
+  )
+  const onCreated = vi.fn()
+  const user = userEvent.setup({ delay: null })
+  renderScreen(
+    <CreateSubtaskDialog
+      host="local"
+      parent={place}
+      open
+      onOpenChange={vi.fn()}
+      onCreated={onCreated}
+    />,
+  )
+
+  // One row for each step of the subflow that has an agent of its own, with
+  // the skills of the step, and none for a step of the parent.
+  const skills = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value
+  expect(await screen.findByRole("heading", { name: "New subtask" })).toBeTruthy()
+  expect(skills("Build skills")).toBe("coding")
+  expect(skills("Test skills")).toBe("testing")
+  expect(screen.getByText("Worked by the agent of Build.")).toBeTruthy()
+  expect(screen.queryByLabelText("Fix skills")).toBeNull()
+  expect(screen.queryByLabelText("Plan skills")).toBeNull()
+  expect(screen.queryByLabelText("Specify skills")).toBeNull()
+
+  for (const step of ["Build", "Test"]) {
+    fireEvent.click(screen.getByRole("button", { name: `${step} runs on` }))
+    fireEvent.click(
+      within(await screen.findByRole("listbox", { name: "Models" })).getByText(model.id),
+    )
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Efforts" })).getByText("high"))
+    await waitFor(() => expect(screen.queryByRole("listbox", { name: "Efforts" })).toBeNull())
+  }
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Build the parser" } })
+  await user.click(screen.getByRole("button", { name: "Create subtask" }))
+
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created))
+  const posts = seen.filter((one) => one.method === "POST")
+  expect(posts.map((one) => one.url.pathname)).toEqual(["/v1/tasks"])
+  // The parent gives the repository, the workflow, the base and the host.
+  expect(JSON.parse(posts[0]?.body ?? "")).toEqual({
+    title: "Build the parser",
+    description: "",
+    parent_id: place.task.id,
+    parent_step: "plan",
+    depends_on: [],
+    agents: [
+      { step: "build", skills: ["coding"], model: "codex-acp:gpt-5.5", effort: "high" },
+      { step: "test", skills: ["testing"], model: "codex-acp:gpt-5.5", effort: "high" },
+    ],
+  })
+})
+
+/** One page of `GET /v1/tasks` with these tasks. */
+function pageOf(tasks: TaskDto[]) {
+  return { tasks, daemon_id: "", next_cursor: null, total: tasks.length }
+}
+
+it("shows the refusal of the daemon when the parent left its fan-out step", async () => {
+  const model = aModel({ id: "codex-acp:gpt-5.5", agent_id: "codex-acp" })
+  const place = aPlace()
+  const single = {
+    ...place,
+    step: { ...place.step, subflow: [aStep({ id: "build", title: "Build" })] },
+  }
+  stubHosts(
+    {
+      local: {
+        ...EMPTY,
+        "/v1/models": [model],
+        "/v1/tasks": (_url: URL, request: Request) =>
+          request.method === "POST"
+            ? new Response(
+                JSON.stringify({
+                  error: { code: "conflict", message: "the task is on the step verify" },
+                }),
+                { status: 409, headers: { "content-type": "application/json" } },
+              )
+            : jsonResponse(pageOf([])),
+      },
+    },
+    [LOCAL],
+  )
+  const onOpenChange = vi.fn()
+  renderScreen(
+    <CreateSubtaskDialog host="local" parent={single} open onOpenChange={onOpenChange} />,
+  )
+
+  fireEvent.click(await screen.findByRole("button", { name: "Build runs on" }))
+  fireEvent.click(
+    within(await screen.findByRole("listbox", { name: "Models" })).getByText(model.id),
+  )
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Build the parser" } })
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Create subtask" }).hasAttribute("disabled")).toBe(
+      false,
+    ),
+  )
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("button", { name: "Create subtask" }))
+
+  expect(await screen.findByText("Could not create subtask")).toBeTruthy()
+  expect(screen.getByText(/the task is on the step verify/)).toBeTruthy()
+  expect(onOpenChange).not.toHaveBeenCalledWith(false)
+})
+
+it("shows the repository of the parent of a new subtask, and allows no change", async () => {
+  const repository = aRepository({ id: "first", path: "/first" })
+  const other = aRepository({ id: "second", path: "/second" })
+  stubHosts(
+    {
+      local: {
+        ...EMPTY,
+        "/v1/repositories": [other, repository],
+        "/v1/tasks": pageOf([]),
+      },
+    },
+    [LOCAL],
+  )
+  renderScreen(
+    <CreateSubtaskDialog
+      host="local"
+      parent={aPlace({ repo_id: repository.id })}
+      open
+      onOpenChange={vi.fn()}
+    />,
+  )
+
+  expect(screen.getByLabelText("Loading repository").getAttribute("data-slot")).toBe("skeleton")
+  const picker = await screen.findByRole("combobox", { name: "Repository" })
+  expect(picker.hasAttribute("disabled")).toBe(true)
+  expect(screen.getByText("/first")).toBeTruthy()
+  expect(screen.queryByText("/second")).toBeNull()
+})
+
+it("offers the subtasks of every page as dependencies of a new subtask", async () => {
+  const place = aPlace()
+  // Five subtasks of the parent and one of another task, on a daemon that
+  // gives two rows a page: three pages.
+  const subtasks = [1, 2, 3, 4, 5].map((number) =>
+    aTask({
+      id: `subtask-${number}`,
+      goal_id: null,
+      parent_id: place.task.id,
+      parent_step: "plan",
+      title: `Subtask ${number}`,
+    }),
+  )
+  const stranger = aTask({ id: "subtask-9", goal_id: null, parent_id: "other", title: "Stranger" })
+  const seen = stubHosts({ local: { ...EMPTY, ...pagedTasks([...subtasks, stranger], 2) } }, [
+    LOCAL,
+  ])
+  renderScreen(<CreateSubtaskDialog host="local" parent={place} open onOpenChange={vi.fn()} />)
+
+  const add = await screen.findByRole("button", { name: "Add dependency" })
+  const reads = () => seen.filter((one) => one.method === "GET" && one.url.pathname === "/v1/tasks")
+  await waitFor(() =>
+    expect(reads().map((one) => one.url.searchParams.get("cursor"))).toEqual([
+      null,
+      "subtask-4",
+      "subtask-2",
+    ]),
+  )
+  expect(reads().map((one) => one.url.searchParams.get("parent"))).toEqual(
+    Array(3).fill(place.task.id),
+  )
+
+  fireEvent.click(add)
+  await userEvent
+    .setup({ delay: null })
+    .click(screen.getByRole("combobox", { name: "Dependency 1" }))
+  // By the name: the skills field of an agent row has a list of options too.
+  const offered = await screen.findAllByRole("option", { name: /^Subtask / })
+  expect(screen.queryByRole("option", { name: "Stranger" })).toBeNull()
+  expect(offered.map((option) => option.textContent)).toEqual([
+    "Subtask 5",
+    "Subtask 4",
+    "Subtask 3",
+    "Subtask 2",
+    "Subtask 1",
+  ])
 })

@@ -51,7 +51,8 @@ impl NewTaskAgent {
 pub fn skill_seat_refusal(name: &str) -> Option<String> {
     match SkillSeat::of(name) {
         SkillSeat::Orchestrator => Some(format!(
-            "skill {name} is the orchestrator's; a task agent cannot load it"
+            "skill {name} is the orchestrator's; only the agent of a step with a subflow \
+             can load it"
         )),
         SkillSeat::PullRequest => Some(format!(
             "skill {name} is loaded by Ariadne itself, where a request is reviewed; \
@@ -227,15 +228,17 @@ impl Store {
         Ok(())
     }
 
-    /// Refuse a skill that a task agent cannot load: one that is the daemon's
-    /// own, except on the agent that `reviews` a request, or one that the
-    /// catalog lacks.
+    /// Refuse a skill that a task agent cannot load: one of another seat,
+    /// unless that seat is the agent's `own`, or one that the catalog lacks.
+    /// The agent that reviews a request owns `pr-reviewer`, and the agent of a
+    /// fan-out step owns `orchestration` (skills-and-staffed-agents, "Refused
+    /// skills of a task agent").
     pub(crate) async fn check_agent_skill_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         name: &str,
-        reviews: bool,
+        own: bool,
     ) -> Result<()> {
-        if !reviews && let Some(why) = skill_seat_refusal(name) {
+        if !own && let Some(why) = skill_seat_refusal(name) {
             return Err(StoreError::Conflict(why));
         }
         // `skill_name` carries no foreign key (a terminal goal's agent may
@@ -278,14 +281,32 @@ impl Store {
         .bind(agent_id)
         .fetch_one(&mut **tx)
         .await?;
+        // The agent of a fan-out step works its own column, or one that runs
+        // in its session. Its saved steps are written before its staffing.
+        let fans_out: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM task_agents a
+               JOIN remote_task_steps s ON s.task_id = a.task_id AND s.fan_out = ''
+                AND (s.id = a.step OR s.session = a.step)
+              WHERE a.id = ? AND EXISTS (SELECT 1 FROM remote_task_steps f
+                     WHERE f.task_id = s.task_id AND f.fan_out = s.id))",
+        )
+        .bind(agent_id)
+        .fetch_one(&mut **tx)
+        .await?;
         let added = crate::defaults::specification_tool_skill(skills, &tool);
         let names = skills.iter().map(String::as_str).chain(added);
         for (ordinal, name) in names.enumerate() {
-            // `pr-reviewer` is the daemon's own, loaded onto a review
-            // session (reviewing-a-request).
-            let reviews = name == crate::defaults::PR_REVIEWER_SKILL
-                && operation.as_deref() == Some("review");
-            Self::check_agent_skill_in_tx(tx, name, reviews).await?;
+            let own = match SkillSeat::of(name) {
+                // `pr-reviewer` is the daemon's own, loaded onto a review
+                // session (reviewing-a-request).
+                SkillSeat::PullRequest => {
+                    name == crate::defaults::PR_REVIEWER_SKILL
+                        && operation.as_deref() == Some("review")
+                }
+                SkillSeat::Orchestrator => fans_out,
+                SkillSeat::Task | SkillSeat::Explainer => false,
+            };
+            Self::check_agent_skill_in_tx(tx, name, own).await?;
             sqlx::query(
                 "INSERT INTO task_agent_skills (agent_id, skill_name, ordinal) VALUES (?, ?, ?)",
             )

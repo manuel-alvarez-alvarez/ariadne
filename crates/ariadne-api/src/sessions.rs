@@ -165,6 +165,9 @@ pub struct SessionListQuery {
     pub goal: Option<String>,
     /// Filter by task id.
     pub task: Option<String>,
+    /// Filter by a task and each subtask below it. Refused beside `task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     /// Filter by status.
     pub status: Option<SessionStatus>,
     /// Only sessions currently flagged as needing attention.
@@ -179,6 +182,9 @@ pub struct SessionPageQuery {
     pub goal: Option<String>,
     /// Filter by task id.
     pub task: Option<String>,
+    /// Filter by a task and each subtask below it. Refused beside `task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     /// Filter by pull request id.
     pub pull_request: Option<String>,
     /// Filter by status. A named status also

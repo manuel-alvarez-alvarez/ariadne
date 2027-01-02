@@ -270,7 +270,13 @@ impl Store {
         }
         // After every task: one can depend on a later one of the document.
         for task in &tasks {
-            Self::insert_dependencies(&mut tx, &goal_id, &task.id, &task.depends_on).await?;
+            Self::insert_dependencies(
+                &mut tx,
+                crate::tasks::DependencyScope::Goal(&goal_id),
+                &task.id,
+                &task.depends_on,
+            )
+            .await?;
         }
         let created: Vec<ApprovedPlanTask> = tasks
             .iter()

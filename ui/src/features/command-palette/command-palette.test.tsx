@@ -33,6 +33,7 @@ import {
   aSession,
   aSessionPage,
   aSkill,
+  aStep,
   aTask,
   aTaskPage,
 } from "@/test/fixtures"
@@ -174,6 +175,56 @@ it("offers no new task in a goal that is still in planning", async () => {
 
   await screen.findByText("Actions")
   expect(screen.queryByText("New task in this goal")).toBeNull()
+})
+
+/** A task with no goal whose second step, `plan`, is its fan-out step. */
+function aFanOutTask(overrides: Partial<TaskDto>): TaskDto {
+  return aTask({
+    id: "01JFANOUT0000000000000001",
+    goal_id: null,
+    title: "Ship the widget",
+    status: "in_progress",
+    workflow: "fan-out",
+    steps: [
+      aStep({ id: "design", title: "Design" }),
+      aStep({ id: "plan", title: "Plan", subflow: [aStep({ id: "build", title: "Build" })] }),
+    ],
+    agents: [],
+    ...overrides,
+  })
+}
+
+it.each<[string, Partial<TaskDto>, boolean]>([
+  ["in progress on its fan-out step", { step: "plan" }, true],
+  ["in progress on the step before it", { step: "design" }, false],
+  ["failed on its fan-out step", { step: "plan", status: "failed" }, false],
+])(
+  "offers New subtask only for an open task in progress on its fan-out step: %s",
+  async (_, overrides, offered) => {
+    const task = aFanOutTask(overrides)
+    renderScreen(<CommandPalette open {...handlers} />, {
+      route: `/goals?task=${task.id}`,
+      seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+    })
+
+    // The actions of the open task are there.
+    await screen.findByText("Open console")
+    expect(screen.queryByText("New subtask") !== null).toBe(offered)
+  },
+)
+
+it("opens the form of a new subtask of the open task from New subtask", async () => {
+  const user = userEvent.setup({ delay: null })
+  const task = aFanOutTask({ step: "plan" })
+  renderScreen(<CommandPalette open {...handlers} />, {
+    route: `/goals?task=${task.id}`,
+    seed: (client) => client.setQueryData(qk.tasks.detail("local", task.id), task),
+  })
+
+  await user.click(await screen.findByText("New subtask"))
+
+  expect(await screen.findByRole("dialog", { name: "New subtask" })).toBeTruthy()
+  expect(handlers.onOpenChange).toHaveBeenCalledWith(false)
 })
 
 /**

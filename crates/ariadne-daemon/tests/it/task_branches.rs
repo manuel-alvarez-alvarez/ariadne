@@ -487,3 +487,50 @@ async fn delete_merged_worktrees_false_keeps_a_cancelled_goals_worktrees() {
         "delete_merged_worktrees = false must keep a cancelled goal's worktrees"
     );
 }
+
+/// The end of a parent removes the worktree of each subtask, whatever the
+/// status of that subtask, and it deletes no branch of a subtask
+/// (repositories-branches-and-worktrees, "Removal at the end of a parent", "No
+/// branch deleted at the end of a parent").
+#[tokio::test]
+async fn the_end_of_a_parent_removes_the_worktrees_of_its_tree() {
+    use crate::subtasks::{fanned, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    h.complete_step(&task, &plan, "Two subtasks are planned.")
+        .await;
+    // One subtask failed and one runs when the parent ends.
+    let build = session_at(&h, &first, "build").await;
+    h.fail_step(&first, &build, "The store cannot be written.")
+        .await;
+    session_at(&h, &second, "build").await;
+    let mut kept = Vec::new();
+    for id in [&first.id, &second.id] {
+        let subtask = h.store.get_task(id).await.unwrap();
+        let worktree = PathBuf::from(subtask.worktree_path.expect("the subtask has a worktree"));
+        assert!(worktree.is_dir(), "{}", worktree.display());
+        kept.push((worktree, subtask.branch));
+    }
+    let repo = h.store.get_repository(&task.repo_id).await.unwrap();
+
+    let _: serde_json::Value = h
+        .json(
+            common::post(&format!("/v1/tasks/{}/cancel", task.id)),
+            StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the worktrees of the subtasks to go", || async {
+        kept.iter().all(|(worktree, _)| !worktree.exists())
+    })
+    .await;
+    for (_, branch) in &kept {
+        sh(
+            Path::new(&repo.path),
+            &format!("git show-ref --verify --quiet refs/heads/{branch}"),
+        );
+    }
+}

@@ -23,8 +23,9 @@ use ariadne_api::pull_requests::{
 use ariadne_api::sessions::SwitchSessionRequest;
 use ariadne_api::skills::{SkillDto, SkillSeat};
 use ariadne_api::tasks::{
-    AgentAssignment, CompleteStepRequest, CreateTaskRequest, FailStepRequest, MoveTaskRequest,
-    OpenPullRequestRequest, TaskListQuery, TaskRowDto, TransitionRequest, UpdateTaskRequest,
+    AgentAssignment, CompleteStepRequest, CreateStandaloneTaskRequest, CreateTaskRequest,
+    FailStepRequest, MoveTaskRequest, OpenPullRequestRequest, TaskListQuery, TaskRowDto,
+    TransitionRequest, UpdateTaskRequest,
 };
 use ariadne_core::TaskStatus;
 
@@ -587,6 +588,31 @@ impl AriadneMcp {
         Parameters(req): Parameters<CreateTaskReq>,
     ) -> Result<CallToolResult, McpError> {
         let agents = staffing(req.agents)?;
+        if self.orchestrates_task() {
+            // The session gives the parent, and the daemon gives the step:
+            // the one that the parent is on (mcp-tool-surface, "create_task
+            // creates a subtask").
+            let task = self
+                .post(
+                    "/v1/tasks",
+                    &CreateStandaloneTaskRequest {
+                        title: Some(req.title),
+                        description: req.description,
+                        repo_id: req.repo_id,
+                        parent_id: self.task_id.clone(),
+                        parent_step: None,
+                        depends_on: req.depends_on.unwrap_or_default(),
+                        workflow: None,
+                        agents,
+                        host: req.host,
+                        base_branch: None,
+                    },
+                )
+                .await?;
+            let mut ack = task_staffing_ack(&task);
+            ack["host"] = task["host"].clone();
+            return json_result(ack);
+        }
         let path = format!("/v1/goals/{}/tasks", self.goal()?);
         let task = self
             .post(
@@ -765,15 +791,18 @@ impl AriadneMcp {
         &self,
         Parameters(_): Parameters<Empty>,
     ) -> Result<CallToolResult, McpError> {
-        let goal_id = self.goal()?;
-        let rows: Vec<TaskRowDto> = self
-            .client
-            .all_tasks(&TaskListQuery {
-                goal: Some(goal_id.to_owned()),
+        // The agent of a fan-out step reads the subtasks of its own task.
+        let of = match self.orchestrates_task() {
+            true => TaskListQuery {
+                parent: self.task_id.clone(),
                 ..TaskListQuery::default()
-            })
-            .await
-            .map_err(to_mcp_err)?;
+            },
+            false => TaskListQuery {
+                goal: Some(self.goal()?.to_owned()),
+                ..TaskListQuery::default()
+            },
+        };
+        let rows: Vec<TaskRowDto> = self.client.all_tasks(&of).await.map_err(to_mcp_err)?;
         // A row holds no agents, so each task is read whole.
         let paths: Vec<String> = rows
             .iter()
@@ -783,8 +812,11 @@ impl AriadneMcp {
         for paths in paths.chunks(READS_AT_ONCE) {
             tasks.extend(try_join_all(paths.iter().map(|path| self.get(path))).await?);
         }
-        let goal: serde_json::Value = self.get(&format!("/v1/goals/{goal_id}")).await?;
         let tasks: Vec<serde_json::Value> = tasks.iter().map(task_summary).collect();
+        if self.orchestrates_task() {
+            return json_result(serde_json::json!({"tasks": tasks}));
+        }
+        let goal: serde_json::Value = self.get(&format!("/v1/goals/{}", self.goal()?)).await?;
         json_result(serde_json::json!({"goal_steps": goal["steps"], "tasks": tasks}))
     }
 
@@ -2190,6 +2222,84 @@ mod tests {
             assert!(err.message.contains("needs a reason"), "{}", err.message);
             assert!(seen.lock().expect("lock").is_empty());
         }
+    }
+
+    /// The agent of a fan-out step has the orchestrator seat and works for no
+    /// goal. It lists the task tools and the two step calls, and no plan call
+    /// (mcp-tool-surface, "create_task creates a subtask"). The orchestrator
+    /// of a goal keeps its tools.
+    #[tokio::test]
+    async fn the_orchestrator_lists_the_step_calls() {
+        let names = |mcp: &AriadneMcp| -> Vec<String> {
+            mcp.listed_tools()
+                .into_iter()
+                .map(|tool| tool.name.to_string())
+                .collect()
+        };
+        let mut mcp = server_at(
+            McpSeat::Orchestrator,
+            Client::resolve(Some("http://127.0.0.1:1"), None),
+        );
+        let of_goal = names(&mcp);
+        assert!(
+            of_goal.iter().any(|name| name == "write_plan"),
+            "{of_goal:?}"
+        );
+        assert!(
+            !of_goal.iter().any(|name| name == "complete_step"),
+            "{of_goal:?}"
+        );
+
+        mcp.goal_id = None;
+        let of_task = names(&mcp);
+        for call in ["create_task", "list_tasks", "complete_step", "fail_step"] {
+            assert!(
+                of_task.iter().any(|name| name == call),
+                "{call}: {of_task:?}"
+            );
+        }
+        for call in ["read_plan", "write_plan", "complete_goal", "fail_task"] {
+            assert!(
+                !of_task.iter().any(|name| name == call),
+                "{call}: {of_task:?}"
+            );
+        }
+    }
+
+    /// `create_task` of the agent of a fan-out step creates a subtask of its
+    /// own task: the session gives the parent (mcp-tool-surface, "create_task
+    /// creates a subtask").
+    #[tokio::test]
+    async fn the_orchestrator_of_a_task_creates_a_subtask_of_it() {
+        let (endpoint, seen) = recording_daemon().await;
+        let mut mcp = server_at(
+            McpSeat::Orchestrator,
+            Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
+        );
+        mcp.goal_id = None;
+        mcp.create_task(Parameters(CreateTaskReq {
+            title: "Add the index".into(),
+            description: "Objective: add the index.".into(),
+            agents: vec![AgentReq {
+                step: "develop".into(),
+                model: "stub:test-model".into(),
+                effort: None,
+                skills: None,
+                brief: None,
+            }],
+            depends_on: Some(vec!["01OTHER".into()]),
+            repo_id: None,
+            host: None,
+        }))
+        .await
+        .expect("create");
+        let seen = seen.lock().expect("lock");
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].path, "/v1/tasks");
+        let body: serde_json::Value = serde_json::from_str(&seen[0].body).expect("a JSON body");
+        assert_eq!(body["parent_id"], "01TASK");
+        assert_eq!(body["depends_on"], serde_json::json!(["01OTHER"]));
+        assert!(body.get("workflow").is_none_or(serde_json::Value::is_null));
     }
 
     #[tokio::test]

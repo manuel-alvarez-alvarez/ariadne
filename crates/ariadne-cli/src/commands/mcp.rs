@@ -124,6 +124,27 @@ impl McpSeat {
     }
 }
 
+/// The tools of the agent of a fan-out step: the task tools of the
+/// orchestrator, and the two step calls of its own step (mcp-tool-surface,
+/// "create_task creates a subtask"). It has no plan call and no goal call,
+/// and it fails no task: it fails its step.
+const TASK_ORCHESTRATOR_TOOLS: &[&str] = &[
+    "get_task",
+    "create_task",
+    "update_task",
+    "list_models",
+    "list_hosts",
+    "list_skills",
+    "list_tasks",
+    "retry_task",
+    "cancel_task",
+    "move_task",
+    "switch_session",
+    "complete_step",
+    "fail_step",
+    "post_to_session",
+];
+
 #[derive(Clone)]
 pub(crate) struct AriadneMcp {
     client: std::sync::Arc<Client>,
@@ -149,6 +170,10 @@ pub(crate) struct AriadneMcp {
     /// the launcher renders them (`ARIADNE_SKILL_SUPPLEMENTS`). None where
     /// no skill of the session has one.
     skill_supplements: Option<String>,
+    /// Whether the requester of this session is the user
+    /// (`ARIADNE_REQUESTER=user`): the agent of a task with no parent and no
+    /// goal.
+    user_requester: bool,
     tool_router: ToolRouter<Self>,
 }
 
@@ -179,6 +204,7 @@ impl AriadneMcp {
             found_pull_request_id: Default::default(),
             skill_index: std::env::var("ARIADNE_SKILL_INDEX").ok(),
             skill_supplements: std::env::var("ARIADNE_SKILL_SUPPLEMENTS").ok(),
+            user_requester: std::env::var("ARIADNE_REQUESTER").is_ok_and(|who| who == "user"),
             tool_router: Self::tool_router(),
         })
     }
@@ -235,7 +261,41 @@ impl AriadneMcp {
 
     /// Whether this session may call `name`: its seat lists it.
     fn allows(&self, name: &str) -> bool {
-        self.seat.tools().contains(&name)
+        match self.orchestrates_task() {
+            true => TASK_ORCHESTRATOR_TOOLS.contains(&name),
+            false => self.seat.tools().contains(&name),
+        }
+    }
+
+    /// Whether this session is the agent of a fan-out step: the orchestrator
+    /// of a task, which works for no goal (goal-and-task-lifecycle,
+    /// "Orchestrator of a subtask").
+    pub(super) fn orchestrates_task(&self) -> bool {
+        self.seat == McpSeat::Orchestrator && self.goal_id.is_none() && self.task_id.is_some()
+    }
+
+    /// The seat whose rules and seat text this session reads. The agent of a
+    /// fan-out step is the agent of a step, so it reads the agent's.
+    fn text_seat(&self) -> McpSeat {
+        match self.orchestrates_task() {
+            true => McpSeat::Agent,
+            false => self.seat.clone(),
+        }
+    }
+
+    /// What this seat owes, from its first read to the call that ends its
+    /// turn: the store's seat text, picked by the seat
+    /// (prompts-and-simplified-technical-english). A review session's is the
+    /// pull request reviewer's own (reviewing-a-request). The agent of a task
+    /// with no orchestrator reads the text that names the user as its
+    /// requester ("Requester by the parent of a task").
+    fn seat_text(&self) -> &'static str {
+        match self.text_seat() {
+            McpSeat::Agent if self.user_requester => {
+                ariadne_store::defaults::user_requester_system_prompt()
+            }
+            seat => seat_text(&seat),
+        }
     }
 
     /// The tools this session is listed, which are the ones it may call.
@@ -529,8 +589,8 @@ impl ServerHandler for AriadneMcp {
              The tools here are the ones your seat can call. Every call acts as \
              this session. {}\n\n{}",
             self.seat.as_str(),
-            session_rules(&self.seat),
-            seat_text(&self.seat).trim()
+            session_rules(&self.text_seat()),
+            self.seat_text().trim()
         );
         for part in [&self.skill_supplements, &self.skill_index] {
             if let Some(part) = part.as_deref().map(str::trim)
@@ -636,6 +696,7 @@ pub(crate) mod tests {
             found_pull_request_id: Default::default(),
             skill_index: Some(skill_index),
             skill_supplements: None,
+            user_requester: false,
             tool_router: AriadneMcp::tool_router(),
         }
     }

@@ -86,6 +86,19 @@ impl super::Scheduler {
             }
             return;
         }
+        // The agent of a passed fan-out step is resumed at the news of a
+        // subtask: until then its process is nobody's to miss
+        // (scheduler-attention-and-watchdogs, "Agent of a passed fan-out step").
+        if let Some(task_id) = &session.task_id
+            && session.is_step_agent()
+            && self
+                .store
+                .get_task(task_id)
+                .await
+                .is_ok_and(|task| task.waits_for_subtasks())
+        {
+            return;
+        }
         if attention::work_is_active(&self.store, session).await {
             warn!(session = %session.id, seat = ?session.seat, "agent disconnected with work still active");
             let _ = self

@@ -2,6 +2,8 @@
 
 pub(super) mod edit;
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use clap::Subcommand;
 use serde_json::json;
@@ -10,8 +12,8 @@ use ariadne_api::goals::GoalDto;
 use ariadne_api::stream::EventStreamQuery;
 use ariadne_api::tasks::{
     AgentAssignment, ApproveStepRequest, CreateStandaloneTaskRequest, CreateTaskRequest,
-    LOCAL_HOST, MoveTaskRequest, SendBackRequest, TaskDto, TaskListQuery, TaskRowDto,
-    TaskTransitionDto,
+    LOCAL_HOST, MoveTaskRequest, SendBackRequest, SubtaskCountDto, TaskDto, TaskListQuery,
+    TaskRowDto, TaskTransitionDto,
 };
 use ariadne_api::usage::TokenUsageDto;
 use ariadne_api::workflows::WorkflowStepDto;
@@ -116,6 +118,11 @@ Examples:
   # no goal and no workflow: one agent does it all, and on a ready host
   ariadne task create --title \"Bump the lockfile\" --repo ~/projects/api \\
       --agent :coding=claude-acp:claude-sonnet-5 --host build
+
+  # a subtask of a task that is on a fan-out step, after another subtask
+  ariadne task create --parent <task-id> --title \"Add the search index\" \\
+      --depends-on <subtask-id> --agent develop=codex-acp:gpt-5.6-sol \\
+      --agent review=claude-acp:claude-opus-5
 ";
 
 /// What `task update --help` ends with.
@@ -139,6 +146,12 @@ pub(crate) enum TaskCommand {
     /// With no goal, the task is its own: `--repo` is required, `--workflow`
     /// is optional, `--host` names the ready host it runs on (this machine
     /// when left out) and `--depends-on` is refused.
+    ///
+    /// With `--parent`, the task is a subtask of that task. It needs
+    /// `--title`, and takes one `--agent` for each step of the subflow. The
+    /// parent gives the repository, the workflow and the branch, so `--repo`,
+    /// `--workflow` and `--base` are refused. `--depends-on` names other
+    /// subtasks of the same parent.
     #[command(after_help = CREATE_EXAMPLES)]
     Create {
         /// Goal id the task belongs to; leave it out for a task of its own
@@ -175,6 +188,14 @@ pub(crate) enum TaskCommand {
         /// base of its goal
         #[arg(long, value_name = "BRANCH")]
         base: Option<String>,
+        /// Id of the task that this one is a subtask of. That task is on a
+        /// fan-out step
+        #[arg(long, conflicts_with = "goal", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        parent: Option<String>,
+        /// The fan-out step of the parent that the subtask belongs to,
+        /// default: the step that the parent is on
+        #[arg(long, value_name = "STEP", requires = "parent")]
+        parent_step: Option<String>,
     },
     /// Edit a task that has not started, or failed
     ///
@@ -227,6 +248,15 @@ pub(crate) enum TaskCommand {
         /// Narrow to tasks whose current workflow column is this one
         #[arg(long)]
         step: Option<String>,
+        /// List this task and each subtask below it
+        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        tree: Option<String>,
+        /// List only the subtasks of this task
+        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
+        parent: Option<String>,
+        /// List only the tasks that have no parent
+        #[arg(long, conflicts_with = "parent")]
+        top: bool,
         /// Redraw the table whenever a task changes, until Ctrl-C
         #[arg(long)]
         watch: bool,
@@ -371,6 +401,8 @@ pub(crate) async fn run(
             depends_on,
             repo,
             base,
+            parent,
+            parent_step,
         } => {
             let t: TaskDto = match goal {
                 Some(goal) => {
@@ -417,26 +449,48 @@ pub(crate) async fn run(
                         .await?
                 }
                 None => {
-                    let body = standalone_request(
-                        title,
-                        description,
-                        agents,
-                        workflow,
-                        &depends_on,
-                        repo,
-                        host,
-                    )?;
-                    let repo_id = super::goal::resolve_repository(client, &body.repo_id).await?;
-                    client
-                        .post_json(
-                            "/v1/tasks",
-                            &CreateStandaloneTaskRequest {
-                                repo_id,
+                    let body = match parent {
+                        Some(parent) => {
+                            let body = subtask_request(
+                                title,
+                                description,
+                                agents,
+                                FromParent {
+                                    repo: repo.is_some(),
+                                    workflow: workflow.is_some(),
+                                    base: base.is_some(),
+                                },
+                                host,
+                            )?;
+                            let parent = resolve::id(client, Kind::Task, &parent).await?;
+                            let depends_on = resolve::ids(client, Kind::Task, &depends_on).await?;
+                            CreateStandaloneTaskRequest {
+                                parent_id: Some(parent),
+                                parent_step,
+                                depends_on,
+                                ..body
+                            }
+                        }
+                        None => {
+                            let body = standalone_request(
+                                title,
+                                description,
+                                agents,
+                                workflow,
+                                &depends_on,
+                                repo,
+                                host,
+                            )?;
+                            let typed = body.repo_id.as_deref().unwrap_or_default();
+                            let repo_id = super::goal::resolve_repository(client, typed).await?;
+                            CreateStandaloneTaskRequest {
+                                repo_id: Some(repo_id),
                                 base_branch: base,
                                 ..body
-                            },
-                        )
-                        .await?
+                            }
+                        }
+                    };
+                    client.post_json("/v1/tasks", &body).await?
                 }
             };
             print(format, &t, || {
@@ -477,9 +531,18 @@ pub(crate) async fn run(
             statuses,
             all,
             step,
+            tree,
+            parent,
+            top,
             watch,
         } => {
-            let scope = Scope { goal, no_goal };
+            let scope = Scope {
+                goal,
+                no_goal,
+                tree,
+                parent,
+                top,
+            };
             ls(client, scope, statuses, all, step, watch, format).await?
         }
         TaskCommand::Inspect { id } => {
@@ -499,7 +562,20 @@ pub(crate) async fn run(
             } else {
                 None
             };
-            print(format, &t, || print_kv(&inspect_pairs(&t, goal.as_ref())))?;
+            // The parent and the subtasks are lines of the block only: the
+            // JSON is the task as the daemon gave it.
+            let (parent, subtasks) = match format {
+                Format::Table => (parent_of(client, &t).await?, subtasks_of(client, &t).await?),
+                Format::Json => (None, Vec::new()),
+            };
+            print(format, &t, || {
+                print_kv(&tree_pairs(
+                    inspect_pairs(&t, goal.as_ref()),
+                    &t,
+                    parent.as_ref(),
+                    &subtasks,
+                ))
+            })?;
         }
         TaskCommand::History { id } => {
             let id = resolve::id(client, Kind::Task, &id).await?;
@@ -512,7 +588,17 @@ pub(crate) async fn run(
             let id = resolve::id(client, Kind::Task, &id).await?;
             let t: TaskDto = client.get_json(&task_path(&id)).await?;
             let subject = Subject::new("task", &t.title, &t.id);
-            confirm("cancel", &subject, &cancel_question(&t, &subject), yes)?;
+            // The question is the only reader of the count.
+            let open = match yes {
+                true => 0,
+                false => open_subtasks(client, &t).await?,
+            };
+            confirm(
+                "cancel",
+                &subject,
+                &cancel_question(&t, &subject, open),
+                yes,
+            )?;
             let t: TaskDto = client.post_empty(&format!("/v1/tasks/{id}/cancel")).await?;
             print_status(&t, format)?;
         }
@@ -683,8 +769,61 @@ fn standalone_request(
     Ok(CreateStandaloneTaskRequest {
         title,
         description,
-        repo_id,
+        repo_id: Some(repo_id),
+        parent_id: None,
+        parent_step: None,
+        depends_on: Vec::new(),
         workflow,
+        agents,
+        host: host.filter(|h| *h != "local").map(str::to_owned),
+        base_branch: None,
+    })
+}
+
+/// Which flags the user gave of those that a subtask takes from its parent.
+struct FromParent {
+    repo: bool,
+    workflow: bool,
+    base: bool,
+}
+
+/// The body of `POST /v1/tasks` for a subtask, checked before a round trip.
+/// The caller adds the ids: the parent, its step and the dependencies.
+fn subtask_request(
+    title: Option<String>,
+    description: String,
+    agents: Vec<AgentAssignment>,
+    given: FromParent,
+    host: Option<&str>,
+) -> Result<CreateStandaloneTaskRequest> {
+    let refused = [
+        (
+            given.repo,
+            "--repo is not for a subtask: it works in the repository of its parent",
+        ),
+        (
+            given.workflow,
+            "--workflow is not for a subtask: it runs the subflow of the step of its parent",
+        ),
+        (
+            given.base,
+            "--base is not for a subtask: a subtask starts from the branch of its parent",
+        ),
+    ];
+    if let Some((_, reason)) = refused.iter().find(|(given, _)| *given) {
+        return Err(Failure::usage(*reason).err());
+    }
+    let title = title
+        .filter(|title| !title.trim().is_empty())
+        .ok_or_else(|| Failure::usage("a subtask needs --title").err())?;
+    Ok(CreateStandaloneTaskRequest {
+        title: Some(title),
+        description,
+        repo_id: None,
+        parent_id: None,
+        parent_step: None,
+        depends_on: Vec::new(),
+        workflow: None,
         agents,
         host: host.filter(|h| *h != "local").map(str::to_owned),
         base_branch: None,
@@ -727,18 +866,52 @@ fn relevant(frame: &SseEvent) -> bool {
     )
 }
 
-/// Which tasks `task ls` asks for by goal: one goal's, the goal-less ones, or
-/// (both unset) every task.
-struct Scope {
-    goal: Option<String>,
-    no_goal: bool,
+/// Which tasks `task ls` asks the daemon for: those of one goal or with no
+/// goal, and those of one tree, below one parent or with no parent. With
+/// nothing set, it is every task.
+pub(crate) struct Scope {
+    pub(crate) goal: Option<String>,
+    pub(crate) no_goal: bool,
+    pub(crate) tree: Option<String>,
+    pub(crate) parent: Option<String>,
+    pub(crate) top: bool,
+}
+
+impl Scope {
+    /// The scope with each id that the caller typed as a full id on `client`.
+    async fn resolved(self, client: &Client) -> Result<Self> {
+        Ok(Self {
+            goal: match self.goal {
+                Some(goal) => Some(resolve_task_goal(client, &goal).await?),
+                None => None,
+            },
+            tree: match self.tree {
+                Some(tree) => Some(resolve::id(client, Kind::Task, &tree).await?),
+                None => None,
+            },
+            parent: match self.parent {
+                Some(parent) => Some(resolve::id(client, Kind::Task, &parent).await?),
+                None => None,
+            },
+            ..self
+        })
+    }
+
+    /// Whether the scope leaves some task out.
+    fn narrows(&self) -> bool {
+        self.goal.is_some()
+            || self.no_goal
+            || self.tree.is_some()
+            || self.parent.is_some()
+            || self.top
+    }
 }
 
 /// `task ls [--watch]`: the table, and with `--watch` the table again every
 /// time a task moves.
 async fn ls(
     client: &Client,
-    Scope { goal, no_goal }: Scope,
+    scope: Scope,
     statuses: Vec<TaskStatus>,
     all: bool,
     step: Option<String>,
@@ -746,57 +919,45 @@ async fn ls(
     format: Format,
 ) -> Result<()> {
     // Resolved once rather than per redraw: what the caller typed names the
-    // same goal every time round, and a watch is not a new question.
+    // same goal and task every time round, and a watch is not a new question.
+    let scope = scope.resolved(client).await?;
     if !watch {
-        return list(client, goal, no_goal, &statuses, all, step.as_deref())
+        return listing(client, &scope, &statuses, all, step.as_deref())
             .await?
             .print(format);
     }
-    let goal = match goal {
-        Some(goal) => Some(resolve_task_goal(client, &goal).await?),
-        None => None,
-    };
-    // The stream takes the same goal filter the list does, so a watch on one
-    // goal is not woken by every other goal in the system.
+    // The stream takes the goal and the tree of the list, so a watch on one
+    // of them is not woken by every other task in the system. The subtasks
+    // of a parent are in its tree.
     let path = query_path(
         "/v1/events/stream",
         &EventStreamQuery {
-            goal: goal.clone(),
+            goal: scope.goal.clone(),
             task: None,
+            tree: scope.tree.clone().or_else(|| scope.parent.clone()),
             source: None,
             ..Default::default()
         },
     )?;
     follow::watch(client, &path, relevant, async || {
-        render(
-            client,
-            goal.clone(),
-            no_goal,
-            &statuses,
-            all,
-            step.as_deref(),
-            format,
-        )
-        .await
+        listing(client, &scope, &statuses, all, step.as_deref())
+            .await?
+            .print(format)
     })
     .await
 }
 
-/// `task ls`, as one host answers it: the goal the caller typed, resolved on
-/// that host, and the list under it.
+/// `task ls`, as one host answers it: the ids the caller typed, resolved on
+/// that host, and the list under them.
 pub(crate) async fn list(
     client: &Client,
-    goal: Option<String>,
-    no_goal: bool,
+    scope: Scope,
     statuses: &[TaskStatus],
     all: bool,
     step: Option<&str>,
 ) -> Result<Listing> {
-    let goal = match goal {
-        Some(goal) => Some(resolve_task_goal(client, &goal).await?),
-        None => None,
-    };
-    listing(client, goal, no_goal, statuses, all, step).await
+    let scope = scope.resolved(client).await?;
+    listing(client, &scope, statuses, all, step).await
 }
 
 /// Resolve a source goal saved on a worker when that worker has no goal row.
@@ -820,40 +981,27 @@ async fn resolve_task_goal(client: &Client, typed: &str) -> Result<String> {
     }
 }
 
-/// The table as it stands, read afresh.
-async fn render(
-    client: &Client,
-    goal: Option<String>,
-    no_goal: bool,
-    statuses: &[TaskStatus],
-    all: bool,
-    step: Option<&str>,
-    format: Format,
-) -> Result<()> {
-    listing(client, goal, no_goal, statuses, all, step)
-        .await?
-        .print(format)
-}
-
 /// The list as it stands. `--step` narrows client-side: the daemon's own
-/// filter is the goal and the one status `one_of` can ask for, the same split
-/// every other listing follows.
+/// filter is the scope and the one status `one_of` can ask for, the same
+/// split every other listing follows.
 async fn listing(
     client: &Client,
-    goal: Option<String>,
-    no_goal: bool,
+    scope: &Scope,
     statuses: &[TaskStatus],
     all: bool,
     step: Option<&str>,
 ) -> Result<Listing> {
-    let filtered = goal.is_some() || no_goal || !statuses.is_empty() || step.is_some();
+    let filtered = scope.narrows() || !statuses.is_empty() || step.is_some();
     // `GET /v1/tasks` takes one status, so one is asked for and the rest is
     // narrowed on the answer — with the live/finished split.
     let status = one_of(statuses);
     let tasks: Vec<TaskRowDto> = client
         .all_tasks(&TaskListQuery {
-            no_goal,
-            goal,
+            no_goal: scope.no_goal,
+            goal: scope.goal.clone(),
+            top: scope.top,
+            parent: scope.parent.clone(),
+            tree: scope.tree.clone(),
             status,
             ..TaskListQuery::default()
         })
@@ -863,16 +1011,18 @@ async fn listing(
     // `HOST` appears only when a task of the list runs somewhere other than
     // the daemon that answered, or has no host yet.
     let hosts = tasks.iter().any(|t| t.host != LOCAL_HOST || t.host_pending);
-    let rows = tasks
-        .iter()
-        .map(|t| {
-            let mut row = ls_row(t, now);
+    // The table has each subtask below its parent. The JSON keeps the order
+    // of the list, so each row names its place there.
+    let (places, rows) = tree_rows(&tasks, now)
+        .into_iter()
+        .map(|(at, mut row)| {
+            let t = &tasks[at];
             if hosts {
                 row.insert(2, host_cell(&t.host, t.host_pending, t.host_unreachable));
             }
-            row
+            (at, row)
         })
-        .collect();
+        .unzip();
     // A row of the daemon leaves out the usual host. A script reads it here.
     let payload = tasks
         .iter()
@@ -883,7 +1033,7 @@ async fn listing(
             Ok(task)
         })
         .collect::<Result<Vec<_>>>()?;
-    Listing::new(
+    Ok(Listing::new(
         &payload,
         if hosts { LS_HOST } else { LS },
         rows,
@@ -894,7 +1044,43 @@ async fn listing(
             (false, true) => empty_state("No tasks yet.", Some("ariadne goal create --help")),
             (false, false) => empty_state("No tasks are under way.", Some("ariadne task ls --all")),
         },
-    )
+    )?
+    .placed(places))
+}
+
+/// The rows of `task ls` in the order of the table, each with its place in
+/// `tasks`. A subtask is directly below its parent, and its title is indented
+/// by two spaces for each level. A subtask whose parent is not in `tasks`
+/// stands at its own place, with no indent.
+fn tree_rows(
+    tasks: &[TaskRowDto],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<(usize, Vec<String>)> {
+    let places: HashMap<&str, usize> = tasks
+        .iter()
+        .enumerate()
+        .map(|(at, t)| (t.id.as_str(), at))
+        .collect();
+    // The subtasks of each task of the list, and the tasks with no parent
+    // there, each in the order of the list.
+    let mut below = vec![Vec::new(); tasks.len()];
+    let mut top = Vec::new();
+    for (at, t) in tasks.iter().enumerate() {
+        match t.parent_id.as_deref().and_then(|id| places.get(id)) {
+            Some(parent) => below[*parent].push(at),
+            None => top.push(at),
+        }
+    }
+    // Each task to print, with its level: the last one is the next row.
+    let mut open: Vec<(usize, usize)> = top.into_iter().rev().map(|at| (at, 0)).collect();
+    let mut rows = Vec::with_capacity(tasks.len());
+    while let Some((at, level)) = open.pop() {
+        let mut row = ls_row(&tasks[at], now);
+        row[1].insert_str(0, &"  ".repeat(level));
+        rows.push((at, row));
+        open.extend(below[at].iter().rev().map(|child| (*child, level + 1)));
+    }
+    rows
 }
 
 /// The host of a task in `task ls`. A host that cannot be reached is marked,
@@ -911,12 +1097,37 @@ fn host_cell(host: &str, pending: bool, unreachable: bool) -> String {
 }
 
 /// The status of a task as a list says it: what the task waits for, where it
-/// waits for the user on its step.
+/// waits on its step for the user or for its subtasks.
 fn status_cell(status: TaskStatus, wait: Option<TaskWait>) -> &'static str {
     match wait {
         Some(TaskWait::Approval) => style::NEEDS_APPROVAL,
+        Some(TaskWait::Subtasks) => style::WAITS_FOR_SUBTASKS,
         None => status.as_str(),
     }
+}
+
+/// The subtasks of the step that the task is on, as the daemon counted them.
+/// None where the step has no subtask.
+fn current_subtasks<'a>(
+    step: Option<&str>,
+    subtasks: &'a [SubtaskCountDto],
+) -> Option<&'a SubtaskCountDto> {
+    subtasks
+        .iter()
+        .find(|count| Some(count.step.as_str()) == step && count.all > 0)
+}
+
+/// The step of a task in `task ls`. A task with subtasks on that step adds
+/// how many of them ended, and how many failed: `plan 1/3 · 1 failed`.
+fn step_cell(step: Option<&str>, subtasks: &[SubtaskCountDto]) -> String {
+    let Some(count) = current_subtasks(step, subtasks) else {
+        return dash(step);
+    };
+    let failed = match count.failed {
+        0 => String::new(),
+        failed => format!(" · {failed} failed"),
+    };
+    format!("{} {}/{}{failed}", dash(step), count.done, count.all)
 }
 
 /// One row of `task ls`, in [`LS`]'s order.
@@ -925,7 +1136,7 @@ fn ls_row(t: &TaskRowDto, now: chrono::DateTime<chrono::Utc>) -> Vec<String> {
         t.id.clone(),
         t.title.clone(),
         status_cell(t.status, t.wait).into(),
-        dash(t.step.as_deref()),
+        step_cell(t.step.as_deref(), &t.subtasks),
         age(&t.created_at, now),
         yes_no(t.stalled, "-"),
         yes_no(t.pr_url.is_some(), "-"),
@@ -1032,12 +1243,14 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
     {
         pairs.insert(at + 1, ("base", t.base_branch.clone().into()));
     }
-    // The report of the agent is then the `reason` of the task.
     if let Some(wait) = t.wait
         && let Some(at) = pairs.iter().position(|(key, _)| *key == "step")
     {
-        pairs.insert(at + 1, ("waits for", wait.as_str().into()));
-        if let Some(reason) = pairs.iter_mut().find(|(key, _)| *key == "reason") {
+        pairs.insert(at + 1, ("waits for", waits_for(t, wait).into()));
+        // The report of the agent is then the `reason` of the task.
+        if wait == TaskWait::Approval
+            && let Some(reason) = pairs.iter_mut().find(|(key, _)| *key == "reason")
+        {
             reason.0 = "report";
         }
     }
@@ -1051,6 +1264,106 @@ fn inspect_pairs(t: &TaskDto, g: Option<&GoalDto>) -> Vec<(&'static str, Kv)> {
         );
     }
     pairs
+}
+
+/// What a task waits for on its step. A wait for subtasks adds how many of
+/// them ended: `subtasks (1/2)`.
+fn waits_for(t: &TaskDto, wait: TaskWait) -> String {
+    match (wait, current_subtasks(t.step.as_deref(), &t.subtasks)) {
+        (TaskWait::Subtasks, Some(count)) => {
+            format!("{} ({}/{})", wait.as_str(), count.done, count.all)
+        }
+        _ => wait.as_str().into(),
+    }
+}
+
+/// `pairs` with the tree of the task: the id and the title of its parent,
+/// and one line for each subtask with its id, title, status and step.
+fn tree_pairs(
+    mut pairs: Vec<(&'static str, Kv)>,
+    t: &TaskDto,
+    parent: Option<&TaskDto>,
+    subtasks: &[TaskRowDto],
+) -> Vec<(&'static str, Kv)> {
+    if !subtasks.is_empty()
+        && let Some(at) = pairs.iter().position(|(key, _)| *key == "depends on")
+    {
+        let lines = subtasks
+            .iter()
+            .map(|s| {
+                format!(
+                    "{} · {} · {} · {}",
+                    s.id,
+                    s.title,
+                    s.status.as_str(),
+                    dash(s.step.as_deref())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(INDENT);
+        pairs.insert(at + 1, ("subtasks", lines.into()));
+    }
+    if let Some(id) = &t.parent_id
+        && let Some(at) = pairs.iter().position(|(key, _)| *key == "goal")
+    {
+        // A worker can hold a subtask whose parent is on the source.
+        let line = match parent {
+            Some(parent) => format!("{id} · {}", parent.title),
+            None => id.clone(),
+        };
+        pairs.insert(at + 1, ("parent", line.into()));
+    }
+    pairs
+}
+
+/// The parent of a subtask, read for its title. None for a task with no
+/// parent, and for a parent that this daemon does not hold.
+async fn parent_of(client: &Client, t: &TaskDto) -> Result<Option<TaskDto>> {
+    let Some(id) = &t.parent_id else {
+        return Ok(None);
+    };
+    match client.get_json(&task_path(id)).await {
+        Ok(parent) => Ok(Some(parent)),
+        Err(error) => {
+            let error = anyhow::Error::from(error);
+            match crate::error::exit(&error) == crate::error::Exit::NotFound {
+                true => Ok(None),
+                false => Err(error),
+            }
+        }
+    }
+}
+
+/// The subtasks of a task, oldest first. The counts of the task say whether
+/// it has one, so a task with none costs no request.
+async fn subtasks_of(client: &Client, t: &TaskDto) -> Result<Vec<TaskRowDto>> {
+    if t.subtasks.iter().all(|count| count.all == 0) {
+        return Ok(Vec::new());
+    }
+    Ok(client
+        .all_tasks(&TaskListQuery {
+            parent: Some(t.id.clone()),
+            ..TaskListQuery::default()
+        })
+        .await?)
+}
+
+/// How many subtasks below a task, at each depth, have not ended. A cancel
+/// of the task cancels each of them.
+async fn open_subtasks(client: &Client, t: &TaskDto) -> Result<usize> {
+    if t.subtasks.iter().all(|count| count.all == 0) {
+        return Ok(0);
+    }
+    let tree: Vec<TaskRowDto> = client
+        .all_tasks(&TaskListQuery {
+            tree: Some(t.id.clone()),
+            ..TaskListQuery::default()
+        })
+        .await?;
+    Ok(tree
+        .iter()
+        .filter(|s| s.id != t.id && !s.status.is_terminal())
+        .count())
 }
 
 /// One line per column of the task's workflow, in column order: the column,
@@ -1123,9 +1436,15 @@ fn spent_by(t: &TaskDto, agent_id: &str) -> Option<TokenUsageDto> {
 
 /// What `task cancel` asks before the work is thrown away: cancelling is
 /// irreversible and the id alone does not say which work that is, so the
-/// question names the task and where it got to.
-fn cancel_question(t: &TaskDto, subject: &Subject) -> String {
-    format!("Cancel {} task {}?", t.status.as_str(), subject.named())
+/// question names the task and where it got to. `open` is the number of
+/// subtasks below it that have not ended: the cancel takes them too.
+fn cancel_question(t: &TaskDto, subject: &Subject, open: usize) -> String {
+    let task = format!("Cancel {} task {}", t.status.as_str(), subject.named());
+    match open {
+        0 => format!("{task}?"),
+        1 => format!("{task} and its 1 subtask that has not ended?"),
+        open => format!("{task} and its {open} subtasks that have not ended?"),
+    }
 }
 
 /// What a mutation prints: the task it produced, or where it got to.
@@ -1362,8 +1681,16 @@ mod tests {
         };
         let subject = Subject::new("task", &t.title, &t.id);
         assert_eq!(
-            cancel_question(&t, &subject),
+            cancel_question(&t, &subject, 0),
             "Cancel in_progress task \"Add the frobnicator\" (…2qdn2p1x)?"
+        );
+        assert_eq!(
+            cancel_question(&t, &subject, 2),
+            "Cancel in_progress task \"Add the frobnicator\" (…2qdn2p1x) and its 2 subtasks that have not ended?"
+        );
+        assert_eq!(
+            cancel_question(&t, &subject, 1),
+            "Cancel in_progress task \"Add the frobnicator\" (…2qdn2p1x) and its 1 subtask that has not ended?"
         );
     }
 
@@ -1609,6 +1936,172 @@ mod tests {
             block.contains("report        The specification holds."),
             "{block}"
         );
+    }
+
+    /// A subtask of `parent`, as the list answers it.
+    fn subtask(id: &str, title: &str, parent: &str) -> TaskRowDto {
+        listed(&TaskDto {
+            id: id.into(),
+            title: title.into(),
+            parent_id: Some(parent.into()),
+            parent_step: Some("plan".into()),
+            step: Some("develop".into()),
+            ..dto()
+        })
+    }
+
+    /// The counts of one fan-out step, as the daemon gives them.
+    fn counted(step: &str, done: u64, all: u64, failed: u64) -> SubtaskCountDto {
+        SubtaskCountDto {
+            step: step.into(),
+            all,
+            done,
+            failed,
+        }
+    }
+
+    /// The table has each subtask directly below its parent, two spaces in
+    /// for each level. The step of the parent has the counts of the daemon.
+    #[test]
+    fn a_tree_prints_indented_with_its_counts() {
+        let parent = listed(&TaskDto {
+            id: "01PARENT".into(),
+            title: "Ship the search".into(),
+            step: Some("plan".into()),
+            wait: Some(TaskWait::Subtasks),
+            subtasks: vec![counted("plan", 1, 3, 1)],
+            ..dto()
+        });
+        let other = listed(&TaskDto {
+            id: "01OTHER".into(),
+            title: "Bump the lockfile".into(),
+            step: Some("develop".into()),
+            ..dto()
+        });
+        // The order of the list: the newest task first.
+        let tasks = [
+            subtask("03DEEP", "Tune the ranking", "02INDEX"),
+            subtask("02QUERY", "Parse the query", "01PARENT"),
+            subtask("02INDEX", "Add the index", "01PARENT"),
+            parent,
+            other,
+            subtask("00LOST", "Fix the cache", "00GONE"),
+        ];
+        let (places, rows): (Vec<usize>, Vec<Vec<String>>) =
+            tree_rows(&tasks, now()).into_iter().unzip();
+        assert_eq!(places, [3, 1, 2, 0, 4, 5]);
+        assert_eq!(
+            rows.iter().map(|row| row[1].as_str()).collect::<Vec<_>>(),
+            [
+                "Ship the search",
+                "  Parse the query",
+                "  Add the index",
+                "    Tune the ranking",
+                "Bump the lockfile",
+                "Fix the cache",
+            ]
+        );
+        assert_eq!(rows[0][2], "in progress · waits for subtasks");
+        assert_eq!(rows[0][3], "plan 1/3 · 1 failed");
+        assert_eq!(rows[1][3], "develop", "a task with no subtask");
+
+        // The printed table keeps the indent of each title.
+        let table = render_table(LS, &rows, &View::plain()).expect("render");
+        let lines: Vec<&str> = table.lines().collect();
+        let column = lines[1].find("Ship the search").expect("the parent");
+        assert_eq!(
+            lines[2].find("Parse the query"),
+            Some(column + 2),
+            "{table}"
+        );
+        assert_eq!(lines[3].find("Add the index"), Some(column + 2), "{table}");
+        assert_eq!(
+            lines[4].find("Tune the ranking"),
+            Some(column + 4),
+            "{table}"
+        );
+        assert_eq!(lines[5].find("Bump the lockfile"), Some(column), "{table}");
+
+        // A list with the parent left out, as `--parent` gives it.
+        let below = [
+            subtask("02QUERY", "Parse the query", "01PARENT"),
+            subtask("02INDEX", "Add the index", "01PARENT"),
+        ];
+        let titles: Vec<String> = tree_rows(&below, now())
+            .into_iter()
+            .map(|(_, row)| row[1].clone())
+            .collect();
+        assert_eq!(titles, ["Parse the query", "Add the index"]);
+    }
+
+    /// The count is the one of the step that the task is on. A step with no
+    /// subtask, and a count with no failure, add nothing.
+    #[test]
+    fn the_step_cell_counts_the_subtasks_of_the_current_step() {
+        let counts = [counted("plan", 2, 2, 0), counted("fix", 0, 0, 0)];
+        assert_eq!(step_cell(Some("plan"), &counts), "plan 2/2");
+        assert_eq!(step_cell(Some("fix"), &counts), "fix");
+        assert_eq!(step_cell(Some("validate"), &counts), "validate");
+        assert_eq!(step_cell(None, &counts), "-");
+    }
+
+    /// A task that waits for its subtasks says how many ended, and has one
+    /// line for each of them.
+    #[test]
+    fn a_waiting_parent_inspects_its_subtasks() {
+        let t = TaskDto {
+            step: Some("plan".into()),
+            wait: Some(TaskWait::Subtasks),
+            subtasks: vec![counted("plan", 1, 2, 0)],
+            ..dto()
+        };
+        let done = TaskRowDto {
+            status: TaskStatus::Finished,
+            step: None,
+            ..subtask("02INDEX", "Add the index", "01TASK")
+        };
+        let subtasks = [done, subtask("02QUERY", "Parse the query", "01TASK")];
+        let pairs = tree_pairs(inspect_pairs(&t, None), &t, None, &subtasks);
+        let keys: Vec<_> = pairs.iter().map(|(key, _)| *key).collect();
+        assert!(!keys.contains(&"parent"), "{keys:?}");
+        assert!(keys.contains(&"reason"), "no report of an agent: {keys:?}");
+        let block = kv_block(&pairs, &View::plain());
+        assert!(block.contains("waits for     subtasks (1/2)"), "{block}");
+        assert!(
+            block.contains(
+                "subtasks      02INDEX · Add the index · finished · -\n              02QUERY · Parse the query · in_progress · develop"
+            ),
+            "{block}"
+        );
+    }
+
+    /// A subtask names its parent by id and title. A parent that the daemon
+    /// does not hold is named by its id alone.
+    #[test]
+    fn a_subtask_inspects_its_parent() {
+        let t = TaskDto {
+            parent_id: Some("01PARENT".into()),
+            parent_step: Some("plan".into()),
+            ..dto()
+        };
+        let parent = TaskDto {
+            id: "01PARENT".into(),
+            title: "Ship the search".into(),
+            ..dto()
+        };
+        let pairs = tree_pairs(inspect_pairs(&t, None), &t, Some(&parent), &[]);
+        let keys: Vec<_> = pairs.iter().map(|(key, _)| *key).collect();
+        assert_eq!(&keys[..4], ["id", "goal", "parent", "title"]);
+        assert!(!keys.contains(&"subtasks"), "{keys:?}");
+        let block = kv_block(&pairs, &View::plain());
+        assert!(
+            block.contains("parent        01PARENT · Ship the search\n"),
+            "{block}"
+        );
+
+        let alone = tree_pairs(inspect_pairs(&t, None), &t, None, &[]);
+        let block = kv_block(&alone, &View::plain());
+        assert!(block.contains("parent        01PARENT\n"), "{block}");
     }
 
     /// The landing of a task is fixed at its creation, so its block names it

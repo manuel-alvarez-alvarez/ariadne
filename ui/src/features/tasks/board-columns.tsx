@@ -21,6 +21,7 @@
 
 import { cn } from "@/lib/format"
 import { pipelineWidth } from "./pipeline"
+import { LEVEL_REM } from "./tree-lines"
 
 export const BOARD_COLUMNS =
   "grid grid-cols-[minmax(var(--board-title,0rem),1fr)_auto_auto_minmax(max(4.5rem,min(11rem,var(--board-marks,0rem)_+_4rem)),min(max(12rem,var(--board-marks,0rem)_+_4rem),30cqw))_max-content_max-content_auto_auto_auto] @max-[60rem]/board:grid-cols-[minmax(var(--board-title,0rem),1fr)_auto_auto_minmax(4.5rem,min(var(--board-marks,0rem),30cqw))_max-content_max-content_auto_auto_auto] gap-x-0"
@@ -51,31 +52,55 @@ export const COLUMN = {
 export const BOARD_FIGURE =
   "@max-[44rem]/board:flex-col @max-[44rem]/board:items-end @max-[44rem]/board:gap-0 @max-[44rem]/board:leading-3"
 
-/** Where the state icon of a row stands, in rem: under a goal's title, or at the edge. */
-export const rowStart = (inset: boolean) => (inset ? 1.75 : 0.3125)
+/** The room of the chevron of a parent, before the state icon of its row, in rem. */
+export const FOLD_REM = 1.25
+/** A subtask row is indented no further than this many levels. */
+export const SUBTASK_LEVELS = 4
+
+/**
+ * Where the state icon of a row stands, in rem: under a goal's title, or at the
+ * edge. With `gutter`, after the room of a chevron: a row of its list has one,
+ * and the icons of the list stay in one column.
+ */
+export const rowStart = (inset: boolean, gutter = false) =>
+  (inset ? 1.75 : 0.3125) + (gutter ? FOLD_REM : 0)
 
 /** What a model name needs to say something on a board too narrow for more. */
 const MODEL_REM = 7
 /** The one mark of a review or babysit and the name of the operation, whole. */
 const OPERATION_REM = 4.5
 
+/** The most that the Task column keeps from the marks on the narrowest board, in rem. */
+const WIDEST_TITLE_REM = 15
+
 /**
  * The least width of the Task column, in rem: the icon of a row under a goal
  * line, some words of the title, the dot of the attention badge and the
  * dependency mark, and on a board drawn as a tree its four levels of indent.
+ * `depth` is how many levels the deepest subtask row stands below its parent:
+ * the column keeps their indent and the room of the chevrons too, so the
+ * indentation takes its width from the title alone.
  */
-export const boardTitleWidth = (tree: boolean) => (tree ? 13.5 : 11)
+export function boardTitleWidth(tree: boolean, depth = 0): number {
+  const subtasks = depth > 0 ? FOLD_REM + Math.min(depth, SUBTASK_LEVELS) * LEVEL_REM : 0
+  return Math.min((tree ? 13.5 : 11) + subtasks, WIDEST_TITLE_REM)
+}
 
 /**
  * What the Workflow column wants, in rem, for a board whose tasks have
  * workflows of these many steps; a task with none (0) shows a model name.
- * `operations` says that a row of it names a review or a babysit.
+ * `operations` says that a row of it names a review or a babysit, and `counts`
+ * is the widest that the subtask counts of one row are.
  */
-export function boardMarksWidth(workflows: readonly number[], operations: boolean): number {
+export function boardMarksWidth(
+  workflows: readonly number[],
+  operations: boolean,
+  counts = 0,
+): number {
   if (workflows.length === 0) return 0
   // The cell's own `pl-3` on top of the widest one.
   const widths = workflows.map((count) => pipelineWidth(count) || MODEL_REM)
-  return Math.max(...widths, operations ? OPERATION_REM : 0) + 0.75
+  return Math.max(...widths, operations ? OPERATION_REM : 0) + counts + 0.75
 }
 
 /** The names of the columns, in one line that stays at the top of the list. */

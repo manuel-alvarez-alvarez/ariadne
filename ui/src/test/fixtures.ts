@@ -148,6 +148,9 @@ export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
   return {
     id: TASK_ID,
     goal_id: GOAL_ID,
+    parent_id: null,
+    parent_step: null,
+    subtasks: [],
     title: "Wire the sessions screen",
     description: "",
     status: "in_progress",
@@ -173,6 +176,7 @@ export function aTask(overrides: Partial<TaskDto> = {}): TaskDto {
     ],
     depends_on: [],
     usage: { total: NO_TOKENS, agents: [] },
+    tree_usage: NO_TOKENS,
     created_at: STAMP,
     updated_at: STAMP,
     ...overrides,

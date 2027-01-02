@@ -7,14 +7,20 @@
  * review or babysit row is indented under its original task in the same way,
  * on every board; where it stands apart, a mark links to that task.
  *
+ * A subtask is indented under its parent, whose row starts with the chevron
+ * that folds them and shows the usage of its whole tree; where a subtask
+ * stands apart, the link `Parent` opens that task (desktop-app, "Row of a
+ * parent", "Place of a subtask row", "Subtask with no loaded parent").
+ *
  * The row has no border and no fill; hover and keyboard focus tint it. Like
  * the {@link TaskCard} it is one link to the task panel and one tab stop.
  * Every hint is read off the link's description, and the goal link, the PR
  * link and the menu button are real controls in columns of their own, outside the row's link,
- * with no tab stop of their own.
+ * with no tab stop of their own. The chevron of a parent is a tab stop before
+ * the link.
  */
 
-import { useId } from "react"
+import { type ReactNode, useId } from "react"
 import { Link } from "react-router-dom"
 
 import {
@@ -36,10 +42,17 @@ import { type SessionAttention, SessionAttentionBadge } from "@/features/session
 import { cn } from "@/lib/format"
 import { paths, useTaskPanelTo } from "@/routes/paths"
 import { APPROVAL_META, waitsForYou } from "./approval"
-import { BOARD_FIGURE, BOARD_LINE, COLUMN, rowStart } from "./board-columns"
+import {
+  BOARD_FIGURE,
+  BOARD_LINE,
+  COLUMN,
+  FOLD_REM,
+  rowStart,
+  SUBTASK_LEVELS,
+} from "./board-columns"
 import { type Dependency, DependencyMark } from "./dependency-mark"
 import { OriginalMark, type OriginalTask } from "./original-mark"
-import { Pipeline } from "./pipeline"
+import { Pipeline, stepCounts } from "./pipeline"
 import { useLookedAtTask } from "./queries"
 import { STALLED_META } from "./stalled"
 import { TASK_STATUS_META } from "./status"
@@ -76,6 +89,27 @@ function stepLines(usage: TaskUsage, steps: readonly TrackStep[]): UsageRow[] {
   return [...lines, ...spent.filter((row) => !onStep.has(row.key))]
 }
 
+/** The link of a subtask that does not stand under its parent, to the panel of that task. */
+function ParentLink({ host, id }: { host: Host; id: string }) {
+  const to = useTaskPanelTo(id, host)
+  return (
+    <Link
+      to={to}
+      replace={to.replace}
+      data-parent
+      tabIndex={NOT_A_STOP}
+      className="rounded-sm px-1 underline-offset-3 hover:text-foreground hover:underline"
+    >
+      Parent
+    </Link>
+  )
+}
+
+/** Whether the task has a subtask, by the counts of its fan-out steps. */
+function isParent(task: Pick<TaskRowDto, "subtasks">): boolean {
+  return stepCounts(task).size > 0
+}
+
 export function TaskRow({
   host,
   task,
@@ -88,6 +122,11 @@ export function TaskRow({
   dependencies = [],
   original,
   apart = false,
+  depth = 0,
+  gutter = false,
+  fold,
+  passing,
+  parentId,
   showHost = false,
   activeOnly = false,
 }: {
@@ -112,6 +151,16 @@ export function TaskRow({
   original?: OriginalTask
   /** The row does not stand under its original task, so a mark links to it. */
   apart?: boolean
+  /** How many levels the row stands below the task that has no shown parent. */
+  depth?: number
+  /** The row keeps the room of a chevron: a row of its list has one. */
+  gutter?: boolean
+  /** The chevron that folds the rows of its subtasks, at the start of the row. */
+  fold?: ReactNode
+  /** The lines of the row that it stands below, which go on past it. */
+  passing?: TreePlace
+  /** The parent of a subtask that does not stand under it, so a link opens it. */
+  parentId?: string
   /**
    * Name the row's host also where the task runs on that host itself, on a
    * board that shows more than one host.
@@ -145,9 +194,30 @@ export function TaskRow({
 
   if (goal) hints.push(`Goal ${goal.title}`)
   if (original) hints.push(`Original task ${original.title}`)
+  if (parentId) hints.push("Subtask of another task")
+  for (const [step, count] of stepCounts(task))
+    hints.push(
+      `${stepTitle(steps, step)}: ${count.done} of ${count.all} subtasks done, ${count.failed} failed`,
+    )
   if (under) hints.push(`Under ${under}, which it depends on`)
   if (dependencies.length > 0)
     hints.push(`Depends on ${dependencies.map(({ id, title }) => title ?? id).join(", ")}`)
+  const start = rowStart(inset, gutter)
+  // Where the state icon stands, after the indent of the row.
+  const indent = start + ((place?.level ?? 0) + Math.min(depth, SUBTASK_LEVELS)) * LEVEL_REM
+  // What the row and the subtasks below it spent, by the daemon's own total.
+  const parent = isParent(task)
+  // A row of a task with no subtask has no `tree_usage`: it is its `usage`.
+  const tree = task.tree_usage ?? task.usage
+  const spent = parent ? tree : task.usage
+  const stepRows = looked.task && stepLines(looked.task.usage, steps)
+  const usageRows: UsageRow[] | undefined = parent
+    ? [
+        { key: "own", label: "This task", usage: task.usage },
+        { key: "tree", label: "With subtasks", usage: tree },
+        ...(stepRows ?? []),
+      ]
+    : stepRows
 
   return (
     <div
@@ -158,7 +228,19 @@ export function TaskRow({
         "relative min-w-0 rounded-md text-xs text-muted-foreground transition-colors hover:bg-muted/60 has-[a:focus-visible]:bg-muted/60",
       )}
     >
-      {place && <TreeLines place={place} start={rowStart(inset)} />}
+      {place && <TreeLines place={place} start={start} />}
+      {passing && <TreeLines place={passing} start={start} passing />}
+      {/* Before the link, so the keyboard comes to the chevron first; in the
+          room that the title cell leaves for it. */}
+      {fold && (
+        <span
+          data-fold
+          style={{ marginLeft: `${indent - FOLD_REM}rem` }}
+          className={cn(COLUMN.title, "relative z-10 row-start-1 flex justify-self-start")}
+        >
+          {fold}
+        </span>
+      )}
       <Link
         to={to}
         replace={to.replace}
@@ -171,9 +253,14 @@ export function TaskRow({
         {/* Its own container: with little room left, the badge is its dot. */}
         <span
           data-column="title"
-          style={{ paddingLeft: `${rowStart(inset) + (place?.level ?? 0) * LEVEL_REM}rem` }}
-          // The mark of an original task stands over the end of the cell.
-          className={cn(COLUMN.title, "@container flex items-center gap-2", apart && "pr-6")}
+          style={{ paddingLeft: `${indent}rem` }}
+          // The mark of an original task and the link of a parent stand over the end of the cell.
+          className={cn(
+            COLUMN.title,
+            "@container flex items-center gap-2",
+            apart && "pr-6",
+            parentId && "pr-12",
+          )}
         >
           <span data-column="state" className="flex shrink-0">
             <StatusIcon
@@ -222,16 +309,16 @@ export function TaskRow({
         </span>
         <span data-column="tokens" className={COLUMN.tokens}>
           <TokenFigure
-            usage={task.usage}
+            usage={spent}
             cost={false}
             className={BOARD_FIGURE}
-            rows={looked.task && stepLines(looked.task.usage, steps)}
+            rows={usageRows}
             loading={!looked.failed}
             tabIndex={NOT_A_STOP}
           />
         </span>
         <span data-column="cost" className={COLUMN.cost}>
-          <CostTotal usage={task.usage} />
+          <CostTotal usage={spent} />
         </span>
         <span data-column="updated" className={COLUMN.updated}>
           <When at={activity} format="age" label="last activity" hintTabIndex={NOT_A_STOP} />
@@ -249,6 +336,11 @@ export function TaskRow({
       {apart && original && (
         <span className={cn(COLUMN.title, "relative z-10 row-start-1 flex justify-self-end")}>
           <OriginalMark {...original} />
+        </span>
+      )}
+      {parentId && (
+        <span className={cn(COLUMN.title, "relative z-10 row-start-1 flex justify-self-end")}>
+          <ParentLink host={host} id={parentId} />
         </span>
       )}
       {goal && (

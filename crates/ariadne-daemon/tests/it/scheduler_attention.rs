@@ -3139,9 +3139,8 @@ async fn editing_a_failed_tasks_description_does_not_lose_its_recovery_item() {
         .update_task(
             &w.task.id,
             ariadne_store::TaskUpdate {
-                agents: None,
-                title: None,
                 description: Some("a rewritten description".to_string()),
+                ..Default::default()
             },
         )
         .await
@@ -4739,4 +4738,120 @@ async fn an_approval_wait_is_no_stall() {
     let read = h.store.get_task(&task.id).await.unwrap();
     assert_eq!(read.stalled, 0);
     assert!(read.waits_for_approval());
+}
+
+/// A subtask that fails while its parent waits wakes the agent of the
+/// fan-out step one time, with the title and the reason. The step does not
+/// end, the agent gets no nudge for sitting idle, and a retry that finishes
+/// ends the step (workflows, "Failed subtask of a fan-out step";
+/// scheduler-attention-and-watchdogs, "Agent of a passed fan-out step").
+#[tokio::test]
+async fn a_failed_subtask_wakes_the_agent_of_the_step() {
+    use crate::subtasks::{fanned, finish, on_step, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    h.complete_step(&task, &plan, "Two subtasks are planned.")
+        .await;
+    finish(&h, &first).await;
+    let build = session_at(&h, &second, "build").await;
+    h.fail_step(&second, &build, "The suite does not compile")
+        .await;
+    assert_eq!(h.status(&second.id).await, TaskStatus::Failed);
+
+    let news = |prompt: &String| {
+        prompt.contains("The subtask \"Write the route\"")
+            && prompt.contains("The suite does not compile")
+    };
+    eventually(TIMEOUT, "the news of the failed subtask", || async {
+        h.prompts_to(&plan).iter().any(news)
+    })
+    .await;
+    let waiting = h.store.get_task(&task.id).await.unwrap();
+    assert_eq!(waiting.step.as_deref(), Some("plan"));
+    assert!(waiting.waits_for_subtasks());
+
+    // Past the nudge threshold, the agent gets no nudge and no second news.
+    eventually(TIMEOUT, "the agent of plan to end its turn", || async {
+        h.session_status(&plan).await == SessionStatus::Idle
+    })
+    .await;
+    h.backdate(&["last_activity_at", "launched_at"], &plan, NUDGE_SECS + 5)
+        .await;
+    h.notify(&task.id);
+    h.flush_scheduler().await;
+    let prompts = h.prompts_to(&plan);
+    assert_eq!(prompts.iter().filter(|prompt| news(prompt)).count(), 1);
+    assert!(
+        !prompts
+            .iter()
+            .any(|prompt| prompt.contains("Not a new request")),
+        "{prompts:?}"
+    );
+    assert_eq!(h.session_status(&plan).await, SessionStatus::Idle);
+
+    // The agent retries the subtask, it finishes, and the step ends.
+    let _: serde_json::Value = h
+        .json(
+            common::as_session(
+                &format!("/v1/tasks/{}/retry", second.id),
+                &plan.id,
+                serde_json::json!({}),
+            ),
+            axum::http::StatusCode::OK,
+        )
+        .await;
+    eventually(TIMEOUT, "the subtask to start again", || async {
+        h.status(&second.id).await == TaskStatus::InProgress
+    })
+    .await;
+    finish(&h, &second).await;
+    on_step(&h, &task, "validate").await;
+}
+
+/// The process of the agent of a passed fan-out step that goes away is no
+/// news: the session is retired with no flag, the task keeps its wait, and
+/// the agent is not started again for that alone
+/// (scheduler-attention-and-watchdogs, "Agent of a passed fan-out step").
+#[tokio::test]
+async fn a_waiting_orchestrator_that_went_away_is_not_flagged() {
+    use crate::subtasks::{fanned, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    let _ = session_at(&h, &first, "build").await;
+
+    // The row says that the session is idle, and no process is under it.
+    h.launcher.kill_session(&plan.id).await.unwrap();
+    sqlx::query("UPDATE agent_sessions SET status = 'idle' WHERE id = ?")
+        .bind(&plan.id)
+        .execute(&h.db)
+        .await
+        .unwrap();
+    let before = h.sessions_of(&task.id).await.len();
+    h.sched
+        .as_ref()
+        .unwrap()
+        .send(SchedEvent::FullReconcile)
+        .unwrap();
+    h.flush_scheduler().await;
+
+    assert_eq!(h.session_status(&plan).await, SessionStatus::Exited);
+    assert_eq!(h.attention(&plan).await, None);
+    assert_eq!(h.sessions_of(&task.id).await.len(), before);
+    assert!(!h.agent_is_running(&plan));
+    assert!(
+        h.store
+            .get_task(&task.id)
+            .await
+            .unwrap()
+            .waits_for_subtasks()
+    );
 }

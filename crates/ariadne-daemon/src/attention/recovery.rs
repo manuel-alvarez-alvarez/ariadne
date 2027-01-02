@@ -13,7 +13,7 @@ use ariadne_api::attention::{
     AttentionTarget,
 };
 use ariadne_core::{AttentionReason, GoalStatus, Seat, SessionStatus, TaskStatus};
-use ariadne_store::{Result, SessionFilter, Store, TaskFilter};
+use ariadne_store::{Result, SessionFilter, Store, Task, TaskFilter};
 
 use crate::launcher::Launcher;
 use crate::scheduler::DESCRIPTOR_LIMIT_REASON;
@@ -33,10 +33,11 @@ const FORGE_BINARY_MISSING: &str = "is not installed on the daemon's PATH";
 /// forge CLI missing from the daemon's own PATH.
 pub(crate) async fn items(store: &Store, launcher: &Launcher) -> Result<Vec<AttentionItemDto>> {
     let mut items = quota_items(store, launcher).await?;
-    items.extend(failed_task_items(store).await?);
+    items.extend(failed_task_items(store, launcher).await?);
     items.extend(configuration_items(store).await?);
     items.extend(access_items(store).await?);
     items.extend(orchestrator_given_up_items(store).await?);
+    items.extend(task_orchestrator_given_up_items(store).await?);
     items.extend(pull_request_given_up_items(store).await?);
     Ok(items)
 }
@@ -170,6 +171,131 @@ async fn orchestrator_given_up_items(store: &Store) -> Result<Vec<AttentionItemD
         });
     }
     Ok(items)
+}
+
+/// Every task that waits for its subtasks and whose orchestrator the
+/// scheduler has given up on (needs-attention, "Item for a given-up
+/// orchestrator of a waiting task"). The task keeps its wait and each subtask
+/// runs on. A task that no longer waits raises nothing, whatever the mark
+/// still says. The item stands beside the item of a failed subtask: they are
+/// two problems with two actions.
+async fn task_orchestrator_given_up_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
+    let mut items = Vec::new();
+    for task_id in store.tasks_with_orchestrator_given_up().await? {
+        let task = match store.get_task(&task_id).await {
+            Ok(task) => task,
+            Err(ariadne_store::StoreError::NotFound { .. }) => continue,
+            Err(error) => return Err(error),
+        };
+        if task.status() != TaskStatus::InProgress || !task.waits_for_subtasks() {
+            continue;
+        }
+        let Some(since) = store.task_orchestrator_given_up(&task.id).await? else {
+            continue;
+        };
+        let session = store
+            .list_sessions(SessionFilter {
+                task_id: Some(task.id.clone()),
+                ..Default::default()
+            })
+            .await?
+            .into_iter()
+            .rfind(|session| session.seat() == Some(Seat::Orchestrator));
+        let error = match &session {
+            Some(session) => last_session_error(store, &session.id).await?,
+            None => None,
+        };
+        let mut affected = vec![AttentionSubjectDto {
+            kind: AttentionSubjectKind::Task,
+            id: task.id.clone(),
+            label: task.title.clone(),
+            task_id: None,
+            goal_id: None,
+        }];
+        if let Some(session) = &session {
+            affected.push(AttentionSubjectDto {
+                kind: AttentionSubjectKind::Session,
+                id: session.id.clone(),
+                label: "orchestrator".into(),
+                task_id: Some(task.id.clone()),
+                goal_id: None,
+            });
+        }
+        items.push(AttentionItemDto {
+            occurrence: String::new(),
+            id: format!("recovery:unknown:orchestrator:task:{}", task.id),
+            producer: AttentionProducer::Recovery,
+            reason: AttentionCause::Unknown,
+            summary: give_up_summary("The task's orchestrator", false, error.as_deref()),
+            required_action: "Read why it will not start, then start its session again.".into(),
+            since,
+            affected,
+            target: AttentionTarget::Task {
+                task_id: task.id.clone(),
+            },
+        });
+    }
+    Ok(items)
+}
+
+/// Whether nothing automatic is left to answer the failure `transition_id`
+/// of `task` from the side of its parent. A task with no parent has nothing
+/// there, and so has a subtask whose parent does not wait for its subtasks on
+/// the fan-out step of that subtask (needs-attention, "Failed task with no
+/// automatic answer"). While the parent waits, the agent of the step answers
+/// first: the failure counts as answered when that agent was given up on
+/// ("Give-up mark of an orchestrator"), or when it was told the failure and
+/// ended that turn.
+async fn step_agent_has_answered_for(
+    store: &Store,
+    launcher: &Launcher,
+    task: &Task,
+    transition_id: &str,
+) -> Result<bool> {
+    let Some(parent_id) = &task.parent_id else {
+        return Ok(true);
+    };
+    let parent = match store.get_task(parent_id).await {
+        Ok(parent) => parent,
+        Err(ariadne_store::StoreError::NotFound { .. }) => return Ok(true),
+        Err(error) => return Err(error),
+    };
+    if parent.status() != TaskStatus::InProgress
+        || !parent.waits_for_subtasks()
+        || parent.step != task.parent_step
+    {
+        return Ok(true);
+    }
+    if store
+        .task_orchestrator_given_up(&parent.id)
+        .await?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    if !store.subtask_failure_told(transition_id).await? {
+        return Ok(false);
+    }
+    // The agent that was told is still in the turn that carries the news,
+    // or owes that turn.
+    for session in store
+        .list_sessions(SessionFilter {
+            task_id: Some(parent.id.clone()),
+            live_only: true,
+            ..Default::default()
+        })
+        .await?
+    {
+        if session.seat() != Some(Seat::Orchestrator) {
+            continue;
+        }
+        if session.status() != ariadne_core::SessionStatus::Idle
+            || launcher.acp.owes_turn(&session.id).await.unwrap_or(false)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Every request seat automatic recovery has given up on. A reviewer and a
@@ -347,7 +473,7 @@ fn required_action_for(reason: &str) -> String {
 /// shortage. Every other one is its own `unknown` item, naming that task alone,
 /// rather than guessed into a group with no reliable evidence it shares a cause
 /// with another (needs-attention, "Unknown items stay apart").
-async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
+async fn failed_task_items(store: &Store, launcher: &Launcher) -> Result<Vec<AttentionItemDto>> {
     let tasks = store
         .list_tasks(TaskFilter {
             status: Some(TaskStatus::Failed),
@@ -383,6 +509,9 @@ async fn failed_task_items(store: &Store) -> Result<Vec<AttentionItemDto>> {
         if let Some(goal_id) = &task.goal_id
             && !orchestrator_has_answered_for(store, goal_id, &task.id, &transition_id).await?
         {
+            continue;
+        }
+        if !step_agent_has_answered_for(store, launcher, &task, &transition_id).await? {
             continue;
         }
         let reason = store.ended_reason(&task).await?;

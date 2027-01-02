@@ -36,6 +36,12 @@ interface TaskFilters extends PageFilters {
   goal?: string
   status?: TaskStatus
   live?: true
+  /** The subtasks of this task. */
+  parent?: string
+  /** This task and each subtask below it. */
+  tree?: string
+  /** The tasks with no parent. */
+  top?: true
 }
 
 interface SessionFilters extends PageFilters {

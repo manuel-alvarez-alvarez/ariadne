@@ -70,7 +70,7 @@ impl Store {
             .fetch_optional(&mut *tx)
             .await?
             .ok_or_else(|| not_found("workflow", &workflow_name))?;
-        let steps = workflow.runnable_steps()?;
+        let steps = workflow.goal_columns()?;
         if let Some(origin) = origin_goal_id {
             let linked: Vec<Goal> =
                 sqlx::query_as("SELECT * FROM goals WHERE origin_goal_id = ? ORDER BY id")

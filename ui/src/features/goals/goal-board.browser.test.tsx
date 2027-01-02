@@ -729,3 +729,88 @@ it("indents four levels at most, and keeps each row whole on the narrowest board
   expect(mark.right).toBeLessThanOrEqual(boxOf(cellOf(row, "title")).right + 0.5)
   expect(boxOf(row.querySelector("[data-row-title]")).width).toBeGreaterThan(40)
 })
+
+it("keeps the columns of a third level at 33.9rem", async () => {
+  const steps = stepsOf(3)
+  // The widest figures leave the Task column its least width.
+  const row = (id: string, title: string, rest: Partial<TaskDto> = {}) =>
+    aTask({
+      id,
+      title,
+      goal_id: null,
+      status: "in_progress",
+      step: "s1",
+      steps,
+      usage: { total: WIDEST, agents: [] },
+      tree_usage: WIDEST,
+      ...rest,
+    })
+  const under = (parent: string) => ({ parent_id: parent, parent_step: "s1" })
+  const counted = (all: number, done: number) => [{ step: "s1", all, done, failed: 0 }]
+  const board = await mountBoard({
+    rem: 33.9,
+    goals: [],
+    tasks: [
+      row("t4", "A task with no subtask and a title too long for the narrowest board"),
+      row("t3", "Third level, with a title too long for the narrowest board", under("t2")),
+      row("t2", "Second level", { ...under("t1"), subtasks: counted(1, 0) }),
+      row("t1", "First level", { subtasks: counted(120, 100) }),
+    ],
+  })
+  const [first, second, third, alone] = [/^First/, /^Second/, /^Third/, /^A task/].map(
+    (title) => screen.getByText(title).closest("[data-task-row]") as HTMLElement,
+  ) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement]
+
+  expect(board.scrollWidth).toBeLessThanOrEqual(board.clientWidth)
+  // Each level is one step to the right of the icon of its parent.
+  expect(iconOf(second).left - iconOf(first).left).toBeCloseTo(16, 0)
+  expect(iconOf(third).left - iconOf(first).left).toBeCloseTo(32, 0)
+  // A chevron stands before the icon of its row, and a pointer on it reaches it.
+  for (const line of [first, second]) {
+    const chevron = line.querySelector("[data-fold] button") as HTMLElement
+    const box = boxOf(chevron)
+    expect(box.right).toBeLessThanOrEqual(iconOf(line).left + 0.5)
+    expect(box.left).toBeGreaterThanOrEqual(boxOf(line).left)
+    expect(chevron.contains(document.elementFromPoint(middle(box).x, middle(box).y))).toBe(true)
+  }
+  expect(third.querySelector("[data-fold]")).toBeNull()
+  // The indentation takes its width from the title alone: the marks, the
+  // tokens, the cost and the menu stand in the columns of the other rows.
+  for (const line of [first, second, third]) {
+    expect(boxOf(line).height).toBe(28)
+    for (const column of ["steps", "tokens", "cost", "menu"]) {
+      const [cell, other] = [boxOf(cellOf(line, column)), boxOf(cellOf(alone, column))]
+      expect(cell.left).toBeCloseTo(other.left, 0)
+      expect(cell.right).toBeCloseTo(other.right, 0)
+    }
+    for (const column of ["tokens", "cost"]) {
+      const cell = cellOf(line, column) as HTMLElement
+      expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth)
+    }
+    // Every mark is whole in its cell, and big enough to see.
+    const steps = boxOf(cellOf(line, "steps"))
+    const marks = [...line.querySelectorAll("[data-step-state] > span:first-child")].map(boxOf)
+    expect(marks).toHaveLength(3)
+    for (const mark of marks) {
+      expect(mark.width).toBeGreaterThan(4)
+      expect(Math.abs(mark.height - mark.width)).toBeLessThan(0.1)
+      expect(mark.left).toBeGreaterThanOrEqual(steps.left)
+      expect(mark.right).toBeLessThanOrEqual(steps.right + 0.1)
+    }
+  }
+  // The title of the deepest row keeps room for some words.
+  expect(boxOf(third.querySelector("[data-row-title]")).width).toBeGreaterThan(60)
+  expect(boxOf(third.querySelector("[data-row-title]")).right).toBeLessThanOrEqual(
+    boxOf(cellOf(third, "steps")).left + 0.5,
+  )
+  // The count stands whole beside its mark, before the line to the next one.
+  const count = first.querySelector("[data-step-count=s1]") as HTMLElement
+  expect(count.textContent).toBe("100/120")
+  expect(count.scrollWidth).toBeLessThanOrEqual(count.clientWidth)
+  const [, mark, next] = [...first.querySelectorAll("[data-step-state] > span:first-child")].map(
+    boxOf,
+  ) as [DOMRect, DOMRect, DOMRect]
+  expect(boxOf(count).left).toBeGreaterThanOrEqual(mark.right - 0.5)
+  expect(boxOf(count).right).toBeLessThanOrEqual(next.left + 0.5)
+  expect(boxOf(count).right).toBeLessThanOrEqual(boxOf(cellOf(first, "steps")).right + 0.5)
+})

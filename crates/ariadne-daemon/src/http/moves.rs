@@ -30,7 +30,7 @@ use ariadne_store::{
 };
 
 use super::AppState;
-use super::caller::{call_ctx, ensure_task_scope};
+use super::caller::{ensure_task_scope, task_ctx};
 use super::convert::{saved_steps, task_dto_of};
 use super::error::{ApiError, ApiResult, Json};
 use super::placement::{Needs, place_task};
@@ -66,7 +66,7 @@ async fn run(
     headers: HeaderMap,
     req: MoveTaskRequest,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     if !matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         return Err(ApiError::forbidden(
             "only the orchestrator or the user may move a task",
@@ -81,6 +81,24 @@ async fn run(
         && session.goal_id != task.goal_id
     {
         return Err(ApiError::forbidden("task belongs to another goal"));
+    }
+    // A tree stays on one daemon: a subtask on that of its parent, and a
+    // task with a fan-out step on its own.
+    if task.is_subtask() {
+        return Err(ApiError::conflict(
+            "a subtask runs on the daemon of its parent, and cannot move",
+        ));
+    }
+    if state
+        .store
+        .task_steps(&task)
+        .await?
+        .iter()
+        .any(ariadne_store::GoalStep::fans_out)
+    {
+        return Err(ApiError::conflict(
+            "a task with a fan-out step runs on this daemon, and cannot move",
+        ));
     }
     let reference = state.store.source_task_reference(&id).await?;
     let dto = task_dto_of(&state.store, task.clone()).await?;

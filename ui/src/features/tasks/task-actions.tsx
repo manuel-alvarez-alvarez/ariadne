@@ -6,10 +6,11 @@ import { type Host, hasEnded, LOCAL_HOST, type TaskRowDto } from "@/api"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { DeleteDialog } from "@/components/delete-dialog"
 import { type HeaderAction, HeaderActions } from "@/components/header-actions"
-import { describeError } from "@/lib/format"
+import { describeError, plural } from "@/lib/format"
 import { MoveTaskDialog } from "./move-task"
 import { useCancelTask, useDeleteTask, useRetryTask } from "./queries"
 import { canCancel, canEdit, canMove, canRetry, TASK_STATUS_META } from "./status"
+import { openSubtasks } from "./subtasks"
 import { EditTaskDialog } from "./task-form-dialog"
 
 const RETRY_HINT = "Retry with the same branch and worktree"
@@ -46,6 +47,8 @@ export function TaskMenu({
   const [open, setOpen] = useState<"edit" | "cancel" | "move" | "delete" | null>(null)
 
   const control = useRef<HTMLButtonElement>(null)
+  // A cancel of a task also cancels each subtask of it that has not ended.
+  const alsoCancelled = openSubtasks(task)
 
   function retryTask() {
     retry.mutate(undefined, {
@@ -160,6 +163,9 @@ export function TaskMenu({
           <>
             <strong>Cancelled</strong> is terminal: no agent will work on{" "}
             <span className="font-medium">{task.title}</span> again, and nothing moves it back.
+            {alsoCancelled > 0
+              ? ` ${plural(alsoCancelled, "subtask")} of it ${alsoCancelled === 1 ? "is" : "are"} cancelled too.`
+              : null}
           </>
         }
         confirmLabel="Cancel task"

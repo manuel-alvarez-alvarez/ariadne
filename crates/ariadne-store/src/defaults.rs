@@ -520,6 +520,27 @@ pub fn default_system_prompt(seat: Seat) -> &'static str {
     }
 }
 
+/// The seat text of an agent whose requester is the user: the agent of a
+/// task with no parent and no goal, which has no orchestrator
+/// (prompts-and-simplified-technical-english, "Requester by the parent of a
+/// task"). It is the agent's seat text with the two lines that name the
+/// orchestrator changed, so the two texts stay one text.
+pub fn user_requester_system_prompt() -> &'static str {
+    static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        AGENT_SYSTEM_PROMPT
+            .replace(REPORT_TO_ORCHESTRATOR, REPORT_TO_USER)
+            .replace(REQUESTER_ORCHESTRATOR, REQUESTER_USER)
+    });
+    &TEXT
+}
+
+const REPORT_TO_ORCHESTRATOR: &str = "Post the attempts and the suspected cause to the orchestrator, or call `fail_task`. A post can be refused. The refusal gives the reason.";
+const REPORT_TO_USER: &str = "Call `fail_task` with the attempts and the suspected cause.";
+const REQUESTER_ORCHESTRATOR: &str =
+    "The requester is the orchestrator. Reach it with `post_to_session`.";
+const REQUESTER_USER: &str =
+    "The requester is the user. Ask it only where the session rules permit a question.";
+
 /// The built-in text of `kind`: what every session of that lifecycle step is
 /// briefed with, the same for every agent.
 pub fn default_prompt_text(kind: PromptKind) -> &'static str {

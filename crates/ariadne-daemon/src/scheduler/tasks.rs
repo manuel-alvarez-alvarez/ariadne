@@ -119,6 +119,12 @@ impl super::Scheduler {
             self.starts.forget(&task.id);
             self.store.set_task_wait(&task.id, None).await?;
         }
+        // A subtask starts only after the pass of its fan-out step.
+        if matches!(task.status(), TaskStatus::Pending | TaskStatus::Ready)
+            && Box::pin(self.waits_for_pass(&task)).await?
+        {
+            return Ok(());
+        }
         match task.status() {
             TaskStatus::Finished => {
                 // Post-merge cleanup (idempotent), then wake dependents.
@@ -146,7 +152,7 @@ impl super::Scheduler {
                 for dependent in self.dependents_of(&task, true).await? {
                     Box::pin(self.reconcile_task(&dependent)).await?;
                 }
-                return Ok(());
+                return Box::pin(self.tree_ended(&task)).await;
             }
             TaskStatus::Failed | TaskStatus::Cancelled => {
                 // A dependent started on this task's branch ends with it.
@@ -160,7 +166,7 @@ impl super::Scheduler {
                 self.launcher
                     .cleanup_task(&task.id, false, false, let_turn_end)
                     .await?;
-                return Ok(());
+                return Box::pin(self.tree_ended(&task)).await;
             }
             TaskStatus::Pending => {
                 // A dependency that ended without finishing is never going
@@ -301,6 +307,11 @@ impl super::Scheduler {
         // of the task has work until then.
         if task.waits_for_approval() {
             return self.launcher.end_waiting_agents(&task.id).await;
+        }
+        // The agent passed its fan-out step, and the subtasks have the work:
+        // the daemon ends the step when each of them ended.
+        if task.waits_for_subtasks() {
+            return Box::pin(self.reconcile_waiting_parent(&task)).await;
         }
         let steps = self.store.task_steps(&task).await?;
         if steps.is_empty() {
@@ -456,8 +467,12 @@ impl super::Scheduler {
             self.hand_entry(&task, &session, &entry.id, briefing, launched);
             return Ok(());
         }
-        let resume =
-            prompts::agent_resume(prompts::template_for(PromptKind::AgentResume), &task, step);
+        let resume = match step.fans_out() {
+            true => prompts::orchestrator_step_resume(&task, step),
+            false => {
+                prompts::agent_resume(prompts::template_for(PromptKind::AgentResume), &task, step)
+            }
+        };
         if launched {
             // A turn that a stop of the daemon cut short can have lost the
             // conflict of the briefing, and a fresh conversation never had it
@@ -611,7 +626,7 @@ impl super::Scheduler {
 
     /// [`Self::held_back`] for a task that `starts` work on its column, in
     /// the session `live` where its agent is up.
-    async fn task_held(
+    pub(super) async fn task_held(
         &mut self,
         task: &Task,
         starts: bool,
@@ -932,6 +947,7 @@ mod tests {
             ranks: "[]".into(),
             session: None,
             gates: "[]".into(),
+            subflow: None,
         }
     }
 
@@ -987,6 +1003,9 @@ mod tests {
             base_branch: None,
             landing: "merge".into(),
             wait: None,
+            parent_id: None,
+            parent_step: None,
+            subtask_ordinal: None,
             title_source: None,
             title_session_id: None,
             step: None,

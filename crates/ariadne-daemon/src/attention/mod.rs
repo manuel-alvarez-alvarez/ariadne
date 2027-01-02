@@ -138,8 +138,10 @@ pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
     match session.seat() {
         None => session.status().is_live(),
         // Only the current column's agent is owed anything, and not even it
-        // once it passed its step and the task waits for the user.
-        Some(Seat::Agent) => {
+        // once it passed its step and the task waits for the user. The agent
+        // of a passed fan-out step still answers for its subtasks
+        // (http-api-event-stream-and-usage, "Attention on an awaited agent").
+        Some(Seat::Agent | Seat::Orchestrator) if session.is_step_agent() => {
             let Some(task) = task_of(store, session).await else {
                 return false;
             };
@@ -158,7 +160,7 @@ pub async fn work_is_active(store: &Store, session: &AgentSession) -> bool {
         // the agent the user talks to about work already running, and the
         // one the daemon tells when a task needs a decision, so an agent of
         // its own that vanishes under a goal still going is news.
-        Some(Seat::Orchestrator) => matches!(
+        Some(Seat::Orchestrator | Seat::Agent) => matches!(
             store
                 .get_goal(session.goal_id.as_deref().unwrap_or_default())
                 .await
@@ -197,7 +199,7 @@ async fn task_of(store: &Store, session: &AgentSession) -> Option<Task> {
 pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession) -> Result<bool> {
     Ok(match session.seat() {
         None => session.status().is_live(),
-        Some(Seat::Agent) => {
+        Some(Seat::Agent | Seat::Orchestrator) if session.is_step_agent() => {
             let Some(task_id) = session.task_id.as_deref() else {
                 return Ok(false);
             };
@@ -212,7 +214,7 @@ pub(crate) async fn work_is_active_checked(store: &Store, session: &AgentSession
                     .await?
                     .is_some_and(|a| &a.id == id)
         }
-        Some(Seat::Orchestrator) => {
+        Some(Seat::Orchestrator | Seat::Agent) => {
             let goal_id = session.goal_id.as_deref().unwrap_or_default();
             matches!(
                 store.get_goal(goal_id).await?.status(),

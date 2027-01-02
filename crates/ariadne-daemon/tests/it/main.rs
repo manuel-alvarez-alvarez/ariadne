@@ -88,6 +88,8 @@ mod ssh_forward;
 mod stacked_dependencies;
 mod stub_lifetime;
 mod subagents;
+mod subtask_landing;
+mod subtasks;
 mod switch;
 mod task_branches;
 mod task_browse;

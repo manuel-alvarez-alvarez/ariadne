@@ -43,6 +43,7 @@ mod session_page;
 mod sessions;
 mod skills;
 mod source_tasks;
+mod subtasks;
 mod task_agents;
 mod task_cleanups;
 mod task_deletes;
@@ -90,6 +91,7 @@ pub use session_page::{
 pub use sessions::{NewSession, RelayInput, RelayOutput, SessionFilter};
 pub use skills::{NewSkill, skill_name_rejection};
 pub use source_tasks::SourceTaskReference;
+pub use subtasks::{NewSubtask, SubtaskCount, SubtaskFailure};
 pub use task_agents::{NewTaskAgent, no_skill, skill_seat_refusal};
 pub use task_cleanups::TaskCleanup;
 pub use task_moves::{MoveHere, MoveSnapshot, RevokedTaskCopy, TaskMove};
@@ -97,7 +99,7 @@ pub use task_parts::{TaskListParts, TaskParts};
 pub use tasks::branch_name;
 pub use tasks::{
     NewTask, TaskFilter, TaskUpdate, agent_column, staffable_column, staffed_skills,
-    unstaffed_columns,
+    unstaffed_columns, works_fan_out,
 };
 pub use titles::creation_title;
 pub use usage::{AgentUsage, ModelUsage, ReportedCost, SeatUsage, UsageReport};

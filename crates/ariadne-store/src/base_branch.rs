@@ -3,7 +3,9 @@
 //!
 //! A goal and a goal-less task can name their base at the create. Work that
 //! names none follows the base branch of its repository, so the base is
-//! resolved here at each use and never stored.
+//! resolved here at each use and never stored. The base of a subtask is the
+//! branch of its parent (goal-and-task-lifecycle, "Base in effect of a
+//! subtask").
 
 use std::collections::HashMap;
 
@@ -31,10 +33,12 @@ impl Store {
     /// The base in effect of each task in `ids`, in one query.
     pub(crate) async fn task_base_branches(&self, ids: &[&str]) -> Result<HashMap<String, String>> {
         let rows: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT t.id, COALESCE(t.base_branch, g.base_branch, r.base_branch)
+            "SELECT t.id, COALESCE(NULLIF(p.branch, ''), p.base_branch, t.base_branch,
+                                   g.base_branch, r.base_branch)
                FROM task_index t
                JOIN repositories r ON r.id = t.repo_id
                LEFT JOIN goals g ON g.id = t.goal_id
+               LEFT JOIN tasks p ON p.id = t.parent_id
               WHERE t.id IN ({IDS})"
         )))
         .bind(ids_json(ids.iter().copied()))

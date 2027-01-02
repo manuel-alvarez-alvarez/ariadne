@@ -152,7 +152,7 @@ fn seat(session: &AgentSession) -> String {
 /// column. A session no column staffs — the orchestrator's, a reviewer's, a
 /// keeper's — carries none.
 async fn step(store: &Store, session: &AgentSession) -> String {
-    if session.seat.as_deref() != Some(ariadne_core::Seat::Agent.as_str()) {
+    if !session.is_step_agent() {
         return NONE.into();
     }
     match &session.task_agent_id {
@@ -311,7 +311,10 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
         .unwrap_or_else(|| task.created_at.clone());
     seconds("ariadne.task.status_time").record(
         between(&entered, &transition.created_at),
-        &[kv("status", transition.from_status.clone())],
+        &[
+            kv("status", transition.from_status.clone()),
+            kv("kind", kind_of(task)),
+        ],
     );
     if !matches!(
         transition.to_status.as_str(),
@@ -364,6 +367,7 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
             kv("workflow", workflow.clone()),
             kv("repo", repo.clone()),
             kv("model", model.unwrap_or_else(|| NONE.into())),
+            kv("kind", kind_of(task)),
         ],
     );
     seconds("ariadne.task.lead_time").record(
@@ -373,8 +377,18 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
             kv("step", step),
             kv("workflow", workflow),
             kv("repo", repo),
+            kv("kind", kind_of(task)),
         ],
     );
+}
+
+/// The attribute `kind` of a task metric: `subtask` for a task with a
+/// parent, and `task` for each other task (metrics, "Kind attribute").
+fn kind_of(task: &Task) -> &'static str {
+    match task.is_subtask() {
+        true => "subtask",
+        false => "task",
+    }
 }
 
 /// Record a goal that has just ended, at the call that ended it.
@@ -676,7 +690,7 @@ async fn read_live(store: &Store, gauge: Live) -> ariadne_store::Result<Vec<Obse
                         TaskStatus::Finished | TaskStatus::Cancelled | TaskStatus::Failed
                     )
                 })
-                .map(|t| vec![kv("status", t.status.clone())]),
+                .map(|t| vec![kv("status", t.status.clone()), kv("kind", kind_of(t))]),
         ),
         Live::Goals => tally(
             store

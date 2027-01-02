@@ -48,6 +48,8 @@ const DETAIL: usize = 100;
 pub(crate) struct Filters {
     pub goal: Option<String>,
     pub task: Option<String>,
+    /// A task and each subtask below it.
+    pub tree: Option<String>,
     pub session: Option<String>,
     pub kinds: Vec<String>,
 }
@@ -58,14 +60,15 @@ impl Filters {
     fn narrowed(&self) -> bool {
         self.goal.is_some()
             || self.task.is_some()
+            || self.tree.is_some()
             || self.session.is_some()
             || !self.kinds.is_empty()
     }
 
     /// Whether a line passes the filters this command applies itself.
     ///
-    /// `goal` and `task` are parameters of both halves and are left to the
-    /// daemon, which narrows each of them at its source.
+    /// `goal`, `task` and `tree` are parameters of both halves and are left
+    /// to the daemon, which narrows each of them at its source.
     fn keeps(&self, line: &Line) -> bool {
         let kind = self.kinds.is_empty() || self.kinds.contains(&line.kind);
         let session = self
@@ -201,15 +204,7 @@ pub(crate) async fn run(
         return Ok(());
     }
 
-    let path = query_path(
-        "/v1/events/stream",
-        &EventStreamQuery {
-            goal: filters.goal.clone(),
-            task: filters.task.clone(),
-            source: None,
-            ..Default::default()
-        },
-    )?;
+    let path = stream_path(&filters)?;
     follow::frames_reconnecting(client, &path, |frame| {
         for line in frame_lines(&frame) {
             if !filters.keeps(&line) {
@@ -223,6 +218,21 @@ pub(crate) async fn run(
         Ok(Next::Go)
     })
     .await
+}
+
+/// The stream that `-f` follows, which the daemon narrows as it narrows the
+/// snapshot.
+fn stream_path(filters: &Filters) -> Result<String> {
+    query_path(
+        "/v1/events/stream",
+        &EventStreamQuery {
+            goal: filters.goal.clone(),
+            task: filters.task.clone(),
+            tree: filters.tree.clone(),
+            source: None,
+            ..Default::default()
+        },
+    )
 }
 
 /// One line of JSON per event, which is what `--format json` means for
@@ -252,6 +262,7 @@ fn snapshot_path(filters: &Filters) -> Result<String> {
             filters: EventListQuery {
                 session: filters.session.clone(),
                 task: filters.task.clone(),
+                tree: filters.tree.clone(),
                 goal: filters.goal.clone(),
                 before: None,
                 order: Some(EventOrder::Desc),
@@ -707,7 +718,7 @@ fn domain_line(event: &DomainEvent) -> Line {
             status: None,
         },
         DomainEvent::GoalDeleted(DeletedDto { id })
-        | DomainEvent::TaskDeleted(DeletedDto { id })
+        | DomainEvent::TaskDeleted(ariadne_api::stream::TaskDeletedDto { id, .. })
         | DomainEvent::SkillDeleted(DeletedDto { id })
         | DomainEvent::WorkflowDeleted(DeletedDto { id })
         | DomainEvent::RepositoryDeleted(DeletedDto { id }) => Line {
@@ -1027,6 +1038,7 @@ mod tests {
         let none = Filters {
             goal: None,
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };
@@ -1084,6 +1096,7 @@ mod tests {
         let filters = Filters {
             goal: None,
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };
@@ -1219,6 +1232,7 @@ mod tests {
         let all = Filters {
             goal: None,
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };
@@ -1235,6 +1249,7 @@ mod tests {
         let session = Filters {
             goal: None,
             task: None,
+            tree: None,
             session: Some("01SESS".into()),
             kinds: vec![],
         };
@@ -1265,6 +1280,7 @@ mod tests {
         let filters = Filters {
             goal: Some("01GOAL".into()),
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };
@@ -1286,6 +1302,28 @@ mod tests {
         );
     }
 
+    /// A tree narrows both halves at the daemon: the snapshot and the stream
+    /// that `-f` follows.
+    #[test]
+    fn a_tree_goes_to_the_snapshot_and_to_the_stream() {
+        let filters = Filters {
+            goal: None,
+            task: None,
+            tree: Some("01TASK".into()),
+            session: None,
+            kinds: vec![],
+        };
+        assert!(filters.narrowed());
+        assert_eq!(
+            snapshot_path(&filters).unwrap(),
+            "/v1/events?tree=01TASK&order=desc&limit=200"
+        );
+        assert_eq!(
+            stream_path(&filters).unwrap(),
+            "/v1/events/stream?tree=01TASK"
+        );
+    }
+
     /// An empty answer means one thing when nothing was asked for and another
     /// when something was: "no events yet" under a filter would send a reader
     /// looking for events that are right there.
@@ -1294,6 +1332,7 @@ mod tests {
         let none = Filters {
             goal: None,
             task: None,
+            tree: None,
             session: None,
             kinds: vec![],
         };

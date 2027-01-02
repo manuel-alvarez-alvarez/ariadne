@@ -175,6 +175,8 @@ dto! {
         execution_context: None,
         workflow: None,
         steps: Vec::new(),
+        subtasks: Vec::new(),
+        tree_usage: usage.total,
         base_branch: String::new(),
         status: t.status(),
         operation: operation,
@@ -196,7 +198,7 @@ dto! {
         reason: reason,
         landing: t.landing(),
         wait: t.wait(),
-        .. id, goal_id, repo_id, title, title_source, title_session_id, description, branch, worktree_path, step,
+        .. id, goal_id, parent_id, parent_step, repo_id, title, title_source, title_session_id, description, branch, worktree_path, step,
            merge_commit, pr_url, created_at, updated_at
     }
 
@@ -400,6 +402,14 @@ pub(crate) async fn task_dtos_of(
             dto.base_branch = base_branch;
             dto.workflow = workflow;
             dto.steps = steps;
+            dto.subtasks = parts
+                .subtasks
+                .get(&id)
+                .map(|counts| counts.iter().map(subtask_count_dto).collect())
+                .unwrap_or_default();
+            if let Some(usage) = parts.tree_usage.get(&id) {
+                dto.tree_usage = (*usage).into();
+            }
             if let Some(remote) = parts.remote_contexts.get(&id).cloned() {
                 add_execution_context(&mut dto, remote, &daemon_id)?;
             }
@@ -672,6 +682,7 @@ pub(super) fn saved_steps(
                 ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
                 session: step.session.clone(),
                 gates: serde_json::to_string(&step.gates).expect("gates serialize"),
+                subflow: None,
             })
         })
         .collect()
@@ -680,16 +691,36 @@ pub(super) fn saved_steps(
 /// A column a goal snapshotted, as the API answers it.
 pub(super) fn step_dto(s: store::GoalStep) -> Result<WorkflowStepDto, StoreError> {
     let invalid = |field| StoreError::Invalid(format!("column {} has invalid {field}", s.id));
+    let subflow = match s.subflow.clone() {
+        Some(subflow) => Some(
+            subflow
+                .into_iter()
+                .map(|step| Ok(WorkflowEntryDto::Step(Box::new(step_dto(step)?))))
+                .collect::<Result<Vec<_>, StoreError>>()?,
+        ),
+        None => None,
+    };
     Ok(WorkflowStepDto {
         skills: serde_json::from_str(&s.skills).map_err(|_| invalid("skills"))?,
         ranks: serde_json::from_str(&s.ranks).map_err(|_| invalid("ranks"))?,
         gates: s.gates()?,
+        subflow,
         session: s.session,
         id: s.id,
         title: s.title,
         description: s.description,
         ..WorkflowStepDto::default()
     })
+}
+
+fn subtask_count_dto(count: &store::SubtaskCount) -> ariadne_api::tasks::SubtaskCountDto {
+    let number = |value: i64| u64::try_from(value).unwrap_or_default();
+    ariadne_api::tasks::SubtaskCountDto {
+        step: count.step.clone(),
+        all: number(count.all),
+        done: number(count.done),
+        failed: number(count.failed),
+    }
 }
 
 /// What a task has spent, arranged the way it is read: one entry per agent

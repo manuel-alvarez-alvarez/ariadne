@@ -159,10 +159,14 @@ wire_enum! { Landing, "landing", [
 pub enum TaskWait {
     /// The approval of the user (workflows, "Wait for the approval").
     Approval,
+    /// The end of each subtask of its fan-out step (workflows, "Pass of a
+    /// fan-out step").
+    Subtasks,
 }
 
 wire_enum! { TaskWait, "task wait", [
     Approval = "approval",
+    Subtasks = "subtasks",
 ]}
 
 /// The table of the specification tools that Ariadne knows, one entry for each

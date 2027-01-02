@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useQuery } from "@tanstack/react-query"
-import { XIcon } from "lucide-react"
+import { PlusIcon, XIcon } from "lucide-react"
 import { useMemo } from "react"
 import { Controller, useFieldArray, useForm } from "react-hook-form"
 import { toast } from "sonner"
@@ -31,16 +31,19 @@ import { SkillsInput } from "@/features/skills/skills-input"
 import { stepSkills } from "@/features/skills/step-skills"
 import {
   taskQueryOptions,
+  useCreateSubtask,
   useCreateTask,
   useEveryTaskPage,
   useTaskLists,
   useUpdateTask,
 } from "./queries"
 import { SharedColumnNote } from "./shared-column-note"
+import { type SubtaskPlace, subflowSteps } from "./subtasks"
 import {
   type TaskFormValues,
   taskFormSchema,
   taskToFormValues,
+  toCreateSubtaskRequest,
   toCreateTaskRequest,
   toUpdateTaskRequest,
 } from "./task-form-values"
@@ -49,6 +52,22 @@ export function CreateTaskDialog(props: {
   /** The host of the goal: the task is created there. */
   host: Host
   goal: GoalDto
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onCreated?: (task: TaskDto) => void
+}) {
+  return <TaskFormDialog {...props} />
+}
+
+/**
+ * The form of a new subtask of `parent.task`, for its fan-out step
+ * `parent.step`: one agent row for each step of the subflow, the repository of
+ * the parent, and the other subtasks of the parent as dependencies.
+ */
+export function CreateSubtaskDialog(props: {
+  /** The host of the parent: the subtask is created there. */
+  host: Host
+  parent: SubtaskPlace
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated?: (task: TaskDto) => void
@@ -105,6 +124,7 @@ export function EditTaskDialog({
 function TaskFormDialog({
   host,
   goal,
+  parent,
   editing,
   open,
   onOpenChange,
@@ -112,27 +132,38 @@ function TaskFormDialog({
 }: {
   host: Host
   goal?: GoalDto
+  /** The task and its fan-out step that a new subtask is for. */
+  parent?: SubtaskPlace
   editing?: TaskDto
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated?: (task: TaskDto) => void
 }) {
   const goalId = goal?.id ?? editing?.goal_id ?? ""
-  const detail = useQuery({
-    ...goalQueryOptions(host, goalId),
-    enabled: open && !goal && !editing?.execution_context,
-  })
+  // A subtask has no goal: its parent gives its steps and its repository.
+  const needsGoal = !goal && !parent && !editing?.execution_context
+  const detail = useQuery({ ...goalQueryOptions(host, goalId), enabled: open && needsGoal })
   const actualGoal = goal ?? detail.data
-  const steps = editing?.execution_context?.workflow.steps ?? actualGoal?.steps ?? []
-  const repositories = useQuery({ ...repositoriesQueryOptions(host), enabled: open && !!editing })
+  const fanOut = parent?.step
+  const subflow = useMemo(() => fanOut && subflowSteps(fanOut), [fanOut])
+  const steps = subflow ?? editing?.execution_context?.workflow.steps ?? actualGoal?.steps ?? []
+  const repositories = useQuery({
+    ...repositoriesQueryOptions(host),
+    enabled: open && (!!editing || !!parent),
+  })
   const skills = useQuery({ ...skillsQueryOptions(), enabled: open })
   const models = useQuery({ ...modelsQueryOptions(host), enabled: open })
-  const tasks = useTaskLists(open ? [host] : [], { goal: goalId })
-  // A task can depend on any task of its goal, so the choice is every page.
+  const tasks = useTaskLists(
+    open ? [host] : [],
+    parent ? { parent: parent.task.id } : { goal: goalId },
+  )
+  // A task can depend on any task of its goal, and a subtask on any subtask of
+  // its parent, so the choice is every page.
   useEveryTaskPage(tasks, open)
   const create = useCreateTask(host, goalId)
+  const createSubtask = useCreateSubtask(host)
   const update = useUpdateTask(host, editing?.id ?? "")
-  const submit = editing ? update : create
+  const submit = editing ? update : parent ? createSubtask : create
   const defaults = useMemo(() => taskToFormValues(editing, steps), [editing, steps])
   const form = useForm<TaskFormValues>({
     resolver: zodResolver(taskFormSchema),
@@ -143,10 +174,12 @@ function TaskFormDialog({
   useClearErrorOnEdit(form, submit)
   const agentValues = form.watch("agents")
   const hasModel = agentValues.every((agent) => agent.model.trim())
-  const repository = editing
-    ? (repositories.data?.find((repo) => repo.id === editing.repo_id) ??
-      (actualGoal?.repository?.id === editing.repo_id ? actualGoal.repository : undefined))
+  const assigned = editing?.repo_id ?? parent?.task.repo_id
+  const repository = assigned
+    ? (repositories.data?.find((repo) => repo.id === assigned) ??
+      (actualGoal?.repository?.id === assigned ? actualGoal.repository : undefined))
     : actualGoal?.repository
+  const what = parent ? "subtask" : "task"
   const taskItems = tasks.rows
     .filter((task) => task.id !== editing?.id)
     .map((task) => ({ label: task.title, value: task.id }))
@@ -156,8 +189,14 @@ function TaskFormDialog({
     try {
       const task = editing
         ? await update.mutateAsync(toUpdateTaskRequest(values))
-        : await create.mutateAsync(toCreateTaskRequest(values))
-      toast.success(editing ? "Task updated" : "Task created", { description: task.title })
+        : parent
+          ? await createSubtask.mutateAsync(
+              toCreateSubtaskRequest(values, parent.task.id, parent.step.id),
+            )
+          : await create.mutateAsync(toCreateTaskRequest(values))
+      toast.success(editing ? "Task updated" : parent ? "Subtask created" : "Task created", {
+        description: task.title,
+      })
       onOpenChange(false)
       if (!editing) onCreated?.(task)
     } catch {
@@ -165,25 +204,25 @@ function TaskFormDialog({
     }
   }
 
-  const goalPending = !goal && !editing?.execution_context && detail.isPending
+  const goalPending = needsGoal && detail.isPending
 
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={form.formState.isDirty}>
       <FormDialogContent
         className="sm:max-w-2xl"
-        title={editing ? "Edit task" : "New task"}
+        title={editing ? "Edit task" : `New ${what}`}
         description="One workflow agent runs each column."
         onSubmit={form.handleSubmit(onSubmit)}
         error={
           error
             ? {
-                title: editing ? "Could not save task" : "Could not create task",
+                title: editing ? "Could not save task" : `Could not create ${what}`,
                 error,
                 showIcon: true,
               }
             : null
         }
-        submitLabel={editing ? "Save changes" : "Create task"}
+        submitLabel={editing ? "Save changes" : `Create ${what}`}
         pending={submit.isPending}
         submitDisabled={goalPending || !hasModel}
         onKeyDown={submitOnChord}
@@ -212,7 +251,7 @@ function TaskFormDialog({
           />
           <Field>
             <FieldLabel htmlFor="task-repo">Repository</FieldLabel>
-            {goalPending || (editing && !repository && repositories.isPending) ? (
+            {goalPending || (assigned && !repository && repositories.isPending) ? (
               <Skeleton aria-label="Loading repository" className="h-9 w-full" />
             ) : (
               <RepositoryCombobox
@@ -283,6 +322,8 @@ function TaskFormDialog({
                   <FormSelect
                     control={form.control}
                     name={`depends_on.${index}.task`}
+                    ariaLabel={`Dependency ${index + 1}`}
+                    placeholder={`Choose a ${what}`}
                     options={taskItems}
                     className="flex-1"
                   />
@@ -297,6 +338,16 @@ function TaskFormDialog({
                   </Button>
                 </div>
               ))}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="self-start"
+                onClick={() => dependencies.append({ task: "" })}
+              >
+                <PlusIcon />
+                Add dependency
+              </Button>
             </Field>
           ) : null}
         </FormDialogBody>

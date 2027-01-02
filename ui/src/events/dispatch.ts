@@ -61,6 +61,8 @@ import {
   sessionTotal,
   type TaskDto,
   type TaskPages,
+  type TaskRowDto,
+  type TaskStatus,
   taskRow,
   taskRows,
   totalAfterRead,
@@ -143,8 +145,9 @@ export function dispatchDomainEvent(
     }
     case "task_updated": {
       const { task, transition } = event.data
+      const before = queryClient.getQueryData<TaskDto>(qk.tasks.detail(host, task.id))
       queryClient.setQueryData(qk.tasks.detail(host, task.id), task)
-      patchTaskLists(queryClient, host, task)
+      patchTaskLists(queryClient, host, task, turnsTree(task, transition, before))
       if (task.execution_context && task.goal_id) {
         void queryClient.invalidateQueries({ queryKey: qk.goals.detail(host, task.goal_id) })
         void queryClient.invalidateQueries({ queryKey: qk.goals.lists(host) })
@@ -474,18 +477,91 @@ interface TaskListKeyFilters {
   goal?: string
   status?: string
   live?: true
+  parent?: string
+  tree?: string
+  top?: true
+}
+
+/** What the cache holds of a task: the whole task, or its row in a list. */
+type KnownTask = Pick<TaskRowDto, "id" | "parent_id" | "status">
+
+/** What the cache holds of a task: its detail, else its row in a cached list. */
+function knownTask(queryClient: QueryClient, host: Host, id: string): KnownTask | undefined {
+  const whole = queryClient.getQueryData<TaskDto>(qk.tasks.detail(host, id))
+  if (whole) return whole
+  const lists = queryClient.getQueriesData<TaskPages>({ queryKey: qk.tasks.lists(host) })
+  for (const [, list] of lists) {
+    for (const page of list?.pages ?? []) {
+      const row = page.tasks.find((one) => one.id === id)
+      if (row) return row
+    }
+  }
+  return undefined
+}
+
+/** The tasks above a task in its tree. */
+interface Lineage {
+  /** Their ids, the parent first, as far as the cache knows the way up. */
+  ids: string[]
+  /** The task with no parent. Undefined where the cache does not hold a task on the way to it. */
+  top: KnownTask | undefined
 }
 
 /**
- * Whether the daemon's `live` list holds a task. The row of a task does not say
- * whether its goal ended, so the cached goal says it: the tasks of a cancelled
- * goal still move after the event of the goal. A task of a goal that is not in
- * the cache counts as live.
+ * The tree of a task, from its `parent_id` and that of each task above it. The
+ * parent of a subtask gets an event at each change of the subtask, so the
+ * cache holds it but for a short time.
  */
-function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
+function lineage(queryClient: QueryClient, host: Host, task: TaskDto): Lineage {
+  const ids: string[] = []
+  let at: KnownTask | undefined = task
+  while (at?.parent_id && !ids.includes(at.parent_id)) {
+    ids.push(at.parent_id)
+    at = knownTask(queryClient, host, at.parent_id)
+  }
+  return { ids, top: at && !at.parent_id ? at : undefined }
+}
+
+/**
+ * Whether the daemon's `live` list holds a task. Undefined where the cache
+ * cannot say: the list then keeps the task that it has, and takes no other.
+ *
+ * A subtask is live while the task with no parent of its tree is, ended
+ * subtasks too. The row of a task does not say whether its goal ended, so the
+ * cached goal says it: the tasks of a cancelled goal still move after the
+ * event of the goal. A task of a goal that is not in the cache counts as live.
+ */
+function isLive(
+  queryClient: QueryClient,
+  host: Host,
+  task: TaskDto,
+  top: KnownTask | undefined,
+): boolean | undefined {
+  if (task.parent_id) return top && !hasEnded(top.status)
   if (!task.goal_id) return !hasEnded(task.status)
   const goal = queryClient.getQueryData<GoalDto>(qk.goals.detail(host, task.goal_id))
   return goal?.status !== "completed" && goal?.status !== "cancelled"
+}
+
+/**
+ * Whether an event ends the tree of a task with no parent, or starts a tree
+ * with subtasks again (a retry). The `live` lists leave out an ended task with
+ * each subtask of it, and no row of a subtask says that its tree ended. So
+ * those lists are read again.
+ *
+ * The transition of the event says what the task was. With none, the cache
+ * says it, and a task that the cache does not hold counts as not ended.
+ */
+function turnsTree(
+  task: TaskDto,
+  transition: { from_status: string } | null | undefined,
+  before: TaskDto | undefined,
+): boolean {
+  if (task.parent_id) return false
+  const was = transition ? (transition.from_status as TaskStatus) : before?.status
+  const wasEnded = was !== undefined && hasEnded(was)
+  if (hasEnded(task.status)) return !wasEnded
+  return wasEnded && task.subtasks.some((count) => count.all > 0)
 }
 
 /**
@@ -497,6 +573,14 @@ function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
  * it, in the daemon's order (newest first), and leaves each list whose filter
  * it left. A task on a page that is not loaded changes nothing.
  *
+ * A `tree` list and a `live` list hold a subtask by the tasks above it. Where
+ * the cache does not hold one of them, the list keeps the subtask that it has
+ * and takes no other.
+ *
+ * `turned` says that the event ended the tree of the task, or started it
+ * again: each `live` list takes the patch and is then read again, for the
+ * subtasks of the task.
+ *
  * Two lists are read again, not patched:
  *
  * - A list in a read, because that read can land after the patch with the
@@ -506,7 +590,17 @@ function isLive(queryClient: QueryClient, host: Host, task: TaskDto): boolean {
  * - A list marked stale (a gap in the stream, a failed read), because a patch
  *   would clear the mark and keep what the list misses.
  */
-function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): void {
+function patchTaskLists(
+  queryClient: QueryClient,
+  host: Host,
+  task: TaskDto,
+  turned: boolean,
+): void {
+  let above: Lineage | undefined
+  const tree = () => {
+    above ??= lineage(queryClient, host, task)
+    return above
+  }
   for (const query of queryClient.getQueryCache().findAll({ queryKey: qk.tasks.lists(host) })) {
     const { fetchStatus, isInvalidated } = query.state
     const list = query.state.data as TaskPages | undefined
@@ -527,12 +621,19 @@ function patchTaskLists(queryClient: QueryClient, host: Host, task: TaskDto): vo
     }
     if (!list) continue
     const filters = (query.queryKey[3] ?? {}) as TaskListKeyFilters
+    const held = list.pages.some((page) => page.tasks.some((one) => one.id === task.id))
+    const inTree = (id: string) =>
+      task.id === id || tree().ids.includes(id) || (tree().top ? false : held)
     const belongs =
       (!filters.goal || task.goal_id === filters.goal) &&
       (!filters.status || task.status === filters.status) &&
-      (!filters.live || isLive(queryClient, host, task))
+      (!filters.parent || task.parent_id === filters.parent) &&
+      (!filters.top || !task.parent_id) &&
+      (!filters.tree || inTree(filters.tree)) &&
+      (!filters.live || (isLive(queryClient, host, task, tree().top) ?? held))
     const next = patchTaskPages(list, taskRow(task), belongs)
     if (next !== list) queryClient.setQueryData(query.queryKey, next)
+    if (turned && filters.live) void queryClient.invalidateQueries(key)
   }
 }
 

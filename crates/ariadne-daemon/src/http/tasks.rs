@@ -19,7 +19,7 @@ use ariadne_core::{Actor, GoalStatus, TaskStatus};
 use ariadne_store::{Goal, NewStandaloneTask, NewTask, NewTaskAgent, Task, TaskFilter, TaskUpdate};
 
 use super::AppState;
-use super::caller::{CallCtx, call_ctx, ensure_task_scope};
+use super::caller::{CallCtx, call_ctx, ensure_task_scope, task_ctx};
 use super::convert::{task_dto_of, task_dtos_of, transition_dto};
 use super::error::{ApiError, ApiResult, Json};
 use super::pins;
@@ -453,7 +453,7 @@ pub(super) async fn set_title(
         return Err(ApiError::forbidden("a task of a goal takes no agent title"));
     }
     if !ctx.session.is_some_and(|session| {
-        session.seat() == Some(ariadne_core::Seat::Agent)
+        session.is_step_agent()
             && session.task_id.as_deref() == Some(&id)
             && session.status().is_live()
     }) {
@@ -482,6 +482,10 @@ pub(super) async fn list(
                 "the cursor is not one this list sent",
             )
         })?),
+        None => None,
+    };
+    let tree: Option<HashSet<String>> = match &q.tree {
+        Some(id) => Some(state.store.tree_task_ids(id).await?.into_iter().collect()),
         None => None,
     };
     let mut tasks = match &q.origin_task_id {
@@ -513,18 +517,53 @@ pub(super) async fn list(
         ),
         false => None,
     };
+    // A tree is live while its task with no parent is: each subtask of it
+    // stays in the list, ended ones too.
+    let live_tops: HashSet<String> = match q.live {
+        true => {
+            let all = state.store.list_tasks(TaskFilter::default()).await?;
+            let parents: std::collections::HashMap<&str, &str> = all
+                .iter()
+                .filter_map(|task| Some((task.id.as_str(), task.parent_id.as_deref()?)))
+                .collect();
+            let open: HashSet<&str> = all
+                .iter()
+                .filter(|task| {
+                    task.parent_id.is_none()
+                        && matches!(
+                            task.status(),
+                            TaskStatus::Pending | TaskStatus::Ready | TaskStatus::InProgress
+                        )
+                })
+                .map(|task| task.id.as_str())
+                .collect();
+            all.iter()
+                .filter(|task| {
+                    let mut top = task.id.as_str();
+                    while let Some(parent) = parents.get(top) {
+                        top = parent;
+                    }
+                    open.contains(top)
+                })
+                .map(|task| task.id.clone())
+                .collect()
+        }
+        false => HashSet::new(),
+    };
     tasks.retain(|task| {
         q.goal
             .as_ref()
             .is_none_or(|goal| task.goal_id.as_ref() == Some(goal))
             && (!q.no_goal || task.goal_id.is_none())
+            && (!q.top || task.parent_id.is_none())
+            && q.parent
+                .as_ref()
+                .is_none_or(|parent| task.parent_id.as_ref() == Some(parent))
+            && tree.as_ref().is_none_or(|tree| tree.contains(&task.id))
             && q.status.is_none_or(|status| task.status() == status)
             && live_goals.as_ref().is_none_or(|live| match &task.goal_id {
                 Some(goal) => live.contains(goal),
-                None => !matches!(
-                    task.status(),
-                    TaskStatus::Finished | TaskStatus::Cancelled | TaskStatus::Failed
-                ),
+                None => live_tops.contains(&task.id),
             })
     });
     let total = tasks.len();
@@ -627,7 +666,7 @@ pub(super) async fn update(
     headers: HeaderMap,
     Json(req): Json<UpdateTaskRequest>,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     if !matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         return Err(ApiError::forbidden(
             "only the orchestrator or the user may edit tasks",
@@ -656,7 +695,12 @@ pub(super) async fn update(
     }
     let current = state.store.get_task(&id).await?;
     check_unsent_host(&state, &current).await?;
-    if current.goal_id.is_none() && req.depends_on.as_ref().is_some_and(|d| !d.is_empty()) {
+    // A subtask depends on the subtasks of its parent (goal-and-task-lifecycle,
+    // "Dependencies of a subtask").
+    if current.goal_id.is_none()
+        && current.parent_id.is_none()
+        && req.depends_on.as_ref().is_some_and(|d| !d.is_empty())
+    {
         return Err(ApiError::bad_request(
             "a goal-less task takes no dependencies",
         ));
@@ -705,6 +749,7 @@ pub(super) async fn update(
             .await
             .map_err(|error| far_error(host, error))?;
     }
+    let edits_dependencies = req.depends_on.is_some();
     let task = state
         .store
         .update_task(
@@ -713,18 +758,13 @@ pub(super) async fn update(
                 agents,
                 title: req.title,
                 description: req.description,
+                depends_on: req.depends_on,
             },
         )
         .await?;
-    // A goal-less task has no dependencies to clear.
-    if let Some(deps) = req
-        .depends_on
-        .filter(|d| current.goal_id.is_some() || !d.is_empty())
-    {
-        state.store.set_task_dependencies(&id, &deps).await?;
-    }
-    // The edit can name what a free host runs: look at the hosts again.
-    if placing.is_some() {
+    // The edit can name what a free host runs, and a changed dependency set
+    // can free the task: look at it again.
+    if placing.is_some() || edits_dependencies {
         state.notify_scheduler(&id);
     }
     let task = state.store.get_task(&task.id).await?;
@@ -814,7 +854,7 @@ pub(super) async fn transition(
     headers: HeaderMap,
     Json(req): Json<TransitionRequest>,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     ensure_task_scope(&ctx, &id)?;
     let task = apply_transition(&state, &ctx, &id, req).await?;
     Ok(Json(task_dto_of(&state.store, task).await?))
@@ -913,7 +953,7 @@ pub(super) async fn cancel(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     if matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         let task = state.store.get_task(&id).await?;
         check_unsent_host(&state, &task).await?;
@@ -1003,7 +1043,7 @@ pub(super) async fn retry(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult<Json<TaskDto>> {
-    let ctx = call_ctx(&state.store, &headers).await?;
+    let ctx = task_ctx(&state.store, &headers, &id).await?;
     if matches!(ctx.actor, Actor::Orchestrator | Actor::User) {
         let task = state.store.get_task(&id).await?;
         check_unsent_host(&state, &task).await?;
@@ -1064,26 +1104,33 @@ pub(super) async fn delete(
 /// of its sessions go with it, and an agent that outlived them is one the
 /// daemon can no longer name.
 pub(super) async fn delete_here(state: &AppState, id: &str) -> ApiResult<StatusCode> {
-    for session in state
-        .store
-        .list_sessions(ariadne_store::SessionFilter {
-            task_id: Some(id.to_string()),
-            live_only: true,
-            ..Default::default()
-        })
-        .await?
-    {
-        let ended = if session.seat() == Some(ariadne_core::Seat::Explainer) {
-            state
-                .launcher
-                .end_explainer(&session, "the task was deleted")
-                .await
-        } else {
-            state.launcher.kill_session(&session.id).await
-        };
-        ended.map_err(|e| ApiError::conflict(e.to_string()))?;
+    // The subtasks go with the task (goal-and-task-lifecycle, "Deletion of a
+    // task with subtasks"), so what runs for each of them ends too.
+    let tree = state.store.tree_task_ids(id).await?;
+    for task_id in &tree {
+        for session in state
+            .store
+            .list_sessions(ariadne_store::SessionFilter {
+                task_id: Some(task_id.clone()),
+                live_only: true,
+                ..Default::default()
+            })
+            .await?
+        {
+            let ended = if session.seat() == Some(ariadne_core::Seat::Explainer) {
+                state
+                    .launcher
+                    .end_explainer(&session, "the task was deleted")
+                    .await
+            } else {
+                state.launcher.kill_session(&session.id).await
+            };
+            ended.map_err(|e| ApiError::conflict(e.to_string()))?;
+        }
     }
-    state.launcher.branches.unwatch(id);
+    for task_id in &tree {
+        state.launcher.branches.unwatch(task_id);
+    }
     state.store.delete_task(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1152,25 +1199,48 @@ async fn run_create_standalone(
     req: ariadne_api::tasks::CreateStandaloneTaskRequest,
 ) -> ApiResult<(StatusCode, Json<TaskDto>)> {
     let ctx = call_ctx(&state.store, &headers).await?;
+    if req.parent_id.is_some() {
+        return create_subtask(&state, &ctx, req).await;
+    }
     if ctx.actor != Actor::User {
         return Err(ApiError::forbidden(
             "only the user may create a goal-less task",
         ));
     }
+    if req.parent_step.is_some() || !req.depends_on.is_empty() {
+        return Err(ApiError::bad_request(
+            "`parent_step` and `depends_on` are of a subtask; name its `parent_id`",
+        ));
+    }
+    let repo_id = req
+        .repo_id
+        .clone()
+        .ok_or_else(|| ApiError::bad_request("a task with no parent needs a `repo_id`"))?;
     let title = req.title.unwrap_or_default();
     let (_, title_source) = ariadne_store::creation_title(&title, &req.description)?;
     check_staffing_shape(&req.agents, req.workflow.is_some())?;
+    // A task with a fan-out step keeps its subtasks on its own daemon, so it
+    // runs on this one and no placement takes it.
+    let fans_out = match req.workflow.as_deref() {
+        Some(workflow) => state.store.workflow_fans_out(workflow).await?,
+        None => false,
+    };
     let host = match req.host.as_deref() {
         None | Some(ariadne_api::tasks::LOCAL_HOST) => None,
+        Some(host) if fans_out => {
+            return Err(ApiError::bad_request(format!(
+                "a task with a fan-out step runs on this daemon; leave out the host {host}"
+            )));
+        }
         Some(host) => {
-            let repo = state.store.get_repository(&req.repo_id).await?;
+            let repo = state.store.get_repository(&repo_id).await?;
             check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
             Some(host.to_string())
         }
     };
     if let Some(host) = &host {
         let mut agents = far_agents(&req.agents)?;
-        let landing = state.store.get_repository(&req.repo_id).await?.landing();
+        let landing = state.store.get_repository(&repo_id).await?.landing();
         let steps = state
             .store
             .standalone_task_steps(req.workflow.as_deref(), landing, &mut agents)
@@ -1185,7 +1255,7 @@ async fn run_create_standalone(
         let request = CreateTaskRequest {
             title,
             description: req.description,
-            repo_id: Some(req.repo_id.clone()),
+            repo_id: Some(repo_id.clone()),
             agents: req.agents,
             depends_on: Vec::new(),
             host: Some(host.clone()),
@@ -1196,13 +1266,13 @@ async fn run_create_standalone(
             None,
             req.base_branch.as_deref(),
             workflow,
-            &req.repo_id,
+            &repo_id,
             host,
             request,
         )
         .await?;
         let named_base = if let Some(base) = &req.base_branch {
-            let repo = state.store.get_repository(&req.repo_id).await?;
+            let repo = state.store.get_repository(&repo_id).await?;
             super::repositories::valid_base(&state, &repo, base).await?;
             Some(super::repositories::take_base(&state, &repo, base).await?)
         } else {
@@ -1214,10 +1284,10 @@ async fn run_create_standalone(
         }
         return made;
     }
-    let unplaced = req.host.is_none();
+    let unplaced = req.host.is_none() && !fans_out;
     let agents = match unplaced {
         true => {
-            let (repo, agents) = (&req.repo_id, &req.agents);
+            let (repo, agents) = (&repo_id, &req.agents);
             let base = req.base_branch.as_deref();
             unplaced_agents(&state, repo, agents, true, title_source, base, true).await?
         }
@@ -1225,7 +1295,7 @@ async fn run_create_standalone(
     };
     let mut named_base = None;
     if let Some(base) = &req.base_branch {
-        let repo = state.store.get_repository(&req.repo_id).await?;
+        let repo = state.store.get_repository(&repo_id).await?;
         super::repositories::valid_base(&state, &repo, base).await?;
         // The store refuses a bad workflow or skill, but only after the push.
         state
@@ -1235,7 +1305,7 @@ async fn run_create_standalone(
         named_base = Some(super::repositories::take_base(&state, &repo, base).await?);
     }
     let new = NewStandaloneTask {
-        repo_id: req.repo_id,
+        repo_id,
         title,
         description: req.description,
         workflow: req.workflow,
@@ -1254,4 +1324,102 @@ async fn run_create_standalone(
     let dto = task_dto_of(&state.store, task).await?;
     state.notify_scheduler(&dto.id);
     Ok((StatusCode::CREATED, Json(dto)))
+}
+
+/// Create a subtask of the task that `req` names as its parent
+/// (goal-and-task-lifecycle, "Creation of a subtask"). The user creates one,
+/// and the agent of the fan-out step that the subtask belongs to.
+async fn create_subtask(
+    state: &AppState,
+    ctx: &CallCtx,
+    req: ariadne_api::tasks::CreateStandaloneTaskRequest,
+) -> ApiResult<(StatusCode, Json<TaskDto>)> {
+    let parent_id = req.parent_id.clone().unwrap_or_default();
+    // The parent gives each of these, so a create that names one is wrong.
+    let given = [
+        ("repo_id", req.repo_id.is_some()),
+        ("workflow", req.workflow.is_some()),
+        ("base_branch", req.base_branch.is_some()),
+    ];
+    if let Some((field, _)) = given.iter().find(|(_, named)| *named) {
+        return Err(ApiError::bad_request(format!(
+            "a subtask takes no `{field}`: its parent gives it"
+        )));
+    }
+    // A subtask stays on the daemon of its parent.
+    if let Some(host) = req
+        .host
+        .as_deref()
+        .filter(|host| *host != ariadne_api::tasks::LOCAL_HOST)
+    {
+        return Err(ApiError::bad_request(format!(
+            "a subtask runs on the daemon of its parent; leave out the host {host}"
+        )));
+    }
+    let (parent, step) = state
+        .store
+        .subtask_place(&parent_id, req.parent_step.as_deref())
+        .await?;
+    orchestrator_of(state, ctx, &parent, &step.id).await?;
+    let title = req.title.unwrap_or_default();
+    if title.trim().is_empty() {
+        return Err(ApiError::bad_request("a subtask needs a `title`"));
+    }
+    if let Some(agent) = req.agents.iter().find(|agent| agent.step.is_none()) {
+        return Err(ApiError::bad_request(format!(
+            "the agent on {} names no step; name the step of the subflow it works",
+            agent.model
+        )));
+    }
+    let manual = ctx.actor == Actor::User;
+    let agents = resolve_agents(state, &req.agents, manual).await?;
+    let task = state
+        .store
+        .create_subtask(ariadne_store::NewSubtask {
+            parent_id,
+            parent_step: Some(step.id),
+            title,
+            description: req.description,
+            agents,
+            depends_on: req.depends_on,
+        })
+        .await?;
+    let dto = task_dto_of(&state.store, task).await?;
+    state.notify_scheduler(&dto.id);
+    Ok((StatusCode::CREATED, Json(dto)))
+}
+
+/// Let the user through, and the agent of fan-out step `step` of `parent`:
+/// the orchestrator of each subtask of that step (goal-and-task-lifecycle,
+/// "Orchestrator of a subtask"). Each other agent is refused.
+pub(super) async fn orchestrator_of(
+    state: &AppState,
+    ctx: &CallCtx,
+    parent: &Task,
+    step: &str,
+) -> ApiResult<()> {
+    let Some(session) = &ctx.session else {
+        return Ok(());
+    };
+    let refused = || {
+        ApiError::forbidden(format!(
+            "only the agent of the step {step} of task {} acts on its subtasks",
+            parent.id
+        ))
+    };
+    if !session.orchestrates_task() || session.task_id.as_deref() != Some(&parent.id) {
+        return Err(refused());
+    }
+    let steps = state.store.task_steps(parent).await?;
+    let column = ariadne_store::agent_column(&steps, step);
+    let agent = state
+        .store
+        .list_task_agents(&parent.id)
+        .await?
+        .into_iter()
+        .find(|agent| agent.step == column);
+    match agent {
+        Some(agent) if session.task_agent_id.as_deref() == Some(&agent.id) => Ok(()),
+        _ => Err(refused()),
+    }
 }

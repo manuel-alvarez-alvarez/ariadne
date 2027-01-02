@@ -48,6 +48,8 @@ pub struct NewSession {
 pub struct SessionFilter {
     pub goal_id: Option<String>,
     pub task_id: Option<String>,
+    /// The sessions of this task and of each subtask below it.
+    pub tree_id: Option<String>,
     pub pull_request_id: Option<String>,
     pub status: Option<SessionStatus>,
     /// Only sessions in a live status (starting/running/idle).
@@ -63,6 +65,7 @@ impl SessionFilter {
         Filtered::new(table)
             .maybe(" AND goal_id = ?", self.goal_id)
             .maybe(" AND task_id = ?", self.task_id)
+            .maybe(crate::subtasks::IN_TREE, self.tree_id)
             .maybe(" AND pull_request_id = ?", self.pull_request_id)
             .maybe(" AND status = ?", self.status.map(|s| s.as_str()))
             .flag(LIVE_STATUSES, self.live_only)

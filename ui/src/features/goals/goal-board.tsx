@@ -6,7 +6,9 @@
  * list. Each form shows the same tasks. With `Tree` on, a task stands under a
  * task of its group that it depends on (`task-tree.ts`). A review or babysit
  * row stands under its original task (`pairs.ts`), in the group of that task;
- * by state, only where the two are in one section.
+ * by state, only where the two are in one section. By goal, a subtask stands
+ * under its parent (`subtasks.ts`), whose row has the chevron that folds its
+ * subtasks; in the other forms each subtask is a row of the list.
  *
  * A goal's facts are in its line, shown at rest, with no background, border
  * or frame. A folded goal is the line with its summary, and a goal with no
@@ -21,7 +23,6 @@
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react"
 import {
   type CSSProperties,
-  Fragment,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -72,6 +73,7 @@ import {
   rowStart,
 } from "@/features/tasks/board-columns"
 import { MoreTasks } from "@/features/tasks/more-tasks"
+import { countsWidth } from "@/features/tasks/pipeline"
 import { useTaskLists } from "@/features/tasks/queries"
 import {
   useDaemonIdentities,
@@ -104,6 +106,7 @@ import {
 } from "./groups"
 import { originalsOf } from "./pairs"
 import { GOAL_STATUS_META, isTerminalGoalStatus } from "./status"
+import { subtaskTree } from "./subtasks"
 import { taskTree } from "./task-tree"
 
 /**
@@ -181,6 +184,8 @@ interface BoardRow {
   goal?: HostRow<GoalDto>
   /** The keys of the tasks it depends on, which its own daemon lists. */
   dependsOn: string[]
+  /** The key of the parent of a subtask, which its own daemon lists. */
+  parentKey?: string
   /** The task that opened the request of this review or babysit. */
   original?: BoardRow
 }
@@ -291,16 +296,21 @@ export function GoalBoard({
     [tasks.rows, daemonIds, identitiesLoading, runsOnSelected, activeOnly, query],
   )
   // The tasks the board shows, in every form of the list: those of a folded
-  // goal too. A review or babysit has no goal, and takes its original task here.
-  const { shown, groups } = useMemo(() => {
+  // goal and of a folded parent too. A review or babysit has no goal, and takes
+  // its original task here.
+  const { shown, groups, subtasks } = useMemo(() => {
     const goalTasks = goals.flatMap((goal) =>
       (byGoal.get(rowKey(goal.host, goal.id)) ?? []).filter((row) => isShown(row.task, activeOnly)),
     )
     const originals = originalsOf([...goalTasks, ...noGoal])
     const goalless = noGoal.map((row) => ({ ...row, original: originals.get(row.key) }))
+    // A subtask stands below its parent where the board shows that one: it is
+    // no group of its own, and no review or babysit stands under it.
+    const subtasks = subtaskTree([...goalTasks, ...goalless])
+    const apart = goalless.filter((row) => !subtasks.nested.has(row.key))
     const pairedWith = (rows: readonly BoardRow[]) => {
       const keys = new Set(rows.map((row) => row.key))
-      return goalless.filter((row) => row.original && keys.has(row.original.key))
+      return apart.filter((row) => row.original && keys.has(row.original.key))
     }
     // Active work first: what is asking for a person, then what is still
     // running, then what is done with — goals and goal-less tasks by one rule.
@@ -310,23 +320,33 @@ export function GoalBoard({
         const rows = byGoal.get(key) ?? []
         return { kind: "goal", key, goal, rows, paired: pairedWith(rows) }
       }),
-      ...goalless
-        .filter((row) => !row.original)
+      ...apart
+        .filter((row) => !row.original || subtasks.nested.has(row.original.key))
         .map((row): BoardGroup => ({ kind: "task", key: row.key, row, paired: pairedWith([row]) })),
     ]
     return {
       shown: [...goalTasks, ...goalless],
       groups: orderGroups(all, (group) => groupOrder(group, attentionByHost)),
+      subtasks,
     }
   }, [goals, byGoal, noGoal, activeOnly, attentionByHost])
   const total = shown.length
-  // The Workflow column is as wide as the widest marks of any workflow it shows.
+  // The Workflow column is as wide as the widest marks of any workflow it
+  // shows, with the widest counts of subtasks beside them.
   const marksWidth = boardMarksWidth(
     [...goals.map((goal) => goal.steps.length), ...noGoal.map((row) => row.steps.length)],
     noGoal.some((row) => !!row.task.operation),
+    shown.reduce((widest, row) => Math.max(widest, countsWidth(row.task)), 0),
   )
   const namesHost = shown.some((row) => rowNamesHost(row.task, showHost))
-  const rowProps = { attentionOf: attention, titles, tree, showHost, activeOnly }
+  const rowProps: RowProps = {
+    attentionOf: attention,
+    titles,
+    tree,
+    showHost,
+    activeOnly,
+    folds: { isCollapsed, setCollapsed, refocus },
+  }
 
   /** The rows with what the forms without a goal line sort them by. */
   const sortable = () =>
@@ -433,7 +453,8 @@ export function GoalBoard({
             className={BOARD_LIST}
             style={
               {
-                "--board-title": `${boardTitleWidth(tree)}rem`,
+                // Only the list by goal indents a subtask under its parent.
+                "--board-title": `${boardTitleWidth(tree, groupBy === "goal" ? subtasks.depth : 0)}rem`,
                 "--board-marks": `${marksWidth}rem`,
               } as CSSProperties
             }
@@ -445,7 +466,11 @@ export function GoalBoard({
                 if (group.kind === "task")
                   return (
                     <div key={group.key} className={BOARD_LINE}>
-                      <BoardRows rows={[group.row, ...group.paired]} {...rowProps} />
+                      <BoardRows
+                        rows={[group.row, ...group.paired]}
+                        subtasks={subtasks.below}
+                        {...rowProps}
+                      />
                     </div>
                   )
                 const { goal } = group
@@ -457,6 +482,7 @@ export function GoalBoard({
                     goal={goal}
                     rows={group.rows}
                     paired={group.paired}
+                    subtasks={subtasks.below}
                     unread={unread.has(goal.host)}
                     visible={visible}
                     collapsed={collapsed}
@@ -561,26 +587,38 @@ interface RowProps {
   tree: boolean
   showHost: boolean
   activeOnly: boolean
+  /** The folds that the board keeps, of which those of the parents are. */
+  folds: {
+    isCollapsed: (lane: string, byDefault: boolean) => boolean
+    setCollapsed: (lane: string, collapsed: boolean) => void
+    refocus: RefObject<string | null>
+  }
 }
 
-/** The rows of one group, each with its attention blocks below it. */
+/** The shown subtasks of each parent, by its key, oldest first. */
+type Subtasks = ReadonlyMap<string, readonly BoardRow[]>
+
+/** The rows of one group, each with its attention blocks and its subtasks below it. */
 function BoardRows({
   rows,
   inset = false,
   namesGoal = false,
-  attentionOf,
-  titles,
-  tree,
-  showHost,
-  activeOnly,
+  subtasks,
+  ...rowProps
 }: RowProps & {
   rows: readonly BoardRow[]
   /** The group has a line of its own over its rows. */
   inset?: boolean
   /** No goal line stands over the rows, so each names its goal. */
   namesGoal?: boolean
+  /** Where the list draws each subtask below its parent. */
+  subtasks?: Subtasks
 }) {
+  const { tree } = rowProps
   const keys = new Set(rows.map((row) => row.key))
+  // The chevron of one parent moves the icon of each row of the list, so the
+  // icons stay in one column.
+  const gutter = rows.some((row) => subtasks?.has(row.key))
   // Without the tree no task stands under a dependency; a review or babysit
   // stands under its original task either way.
   const placed = taskTree(
@@ -594,41 +632,141 @@ function BoardRows({
     })),
   )
   return placed.map(({ row, parent, place: at }) => {
-    const { key, host, task, steps, goal, original } = row
-    const own = attentionOf(host)
-    const nested = !!original && keys.has(original.key)
-    // With the tree off, only a row with a line of its own has a place.
-    const place = tree || at.level > 0 || at.stem ? at : undefined
-    const under = nested ? undefined : parent?.task
+    const nested = !!row.original && keys.has(row.original.key)
     return (
-      <Fragment key={key}>
-        <TaskRow
-          host={host}
-          task={task}
-          steps={steps}
-          attention={own.byTask.get(task.id)}
-          goal={namesGoal ? goal : undefined}
-          inset={inset}
-          place={place}
-          under={under?.title}
-          dependencies={(task.depends_on ?? [])
-            .filter((id) => id !== under?.id)
-            .map((id) => ({ id, title: titles.get(rowKey(host, id)) }))}
-          original={
-            original && { host: original.host, id: original.task.id, title: original.task.title }
-          }
-          apart={!!original && !nested}
-          showHost={showHost}
-          activeOnly={activeOnly}
-        />
-        <AttentionBlocks
-          items={own.blocksByTask.get(task.id)}
-          place={place}
-          start={rowStart(inset)}
-        />
-      </Fragment>
+      <RowWithSubtasks
+        key={row.key}
+        row={row}
+        inset={inset}
+        gutter={gutter}
+        namesGoal={namesGoal}
+        // With the tree off, only a row with a line of its own has a place.
+        place={tree || at.level > 0 || at.stem ? at : undefined}
+        under={nested ? undefined : parent?.task}
+        apart={!!row.original && !nested}
+        subtasks={subtasks}
+        {...rowProps}
+      />
     )
   })
+}
+
+/** Finished and cancelled parents open folded unless the user chose otherwise. */
+function foldedAtFirst(task: TaskRowDto): boolean {
+  return task.status === "finished" || task.status === "cancelled"
+}
+
+/**
+ * One row with its attention blocks below it. The row of a parent has the
+ * chevron that folds its subtasks, and stands with their rows in one named
+ * group: each of them one level further in, with its own subtasks below it.
+ */
+function RowWithSubtasks({
+  row,
+  inset,
+  gutter,
+  namesGoal = false,
+  depth = 0,
+  place,
+  passing,
+  under,
+  apart = false,
+  subtasks,
+  ...rowProps
+}: RowProps & {
+  row: BoardRow
+  inset: boolean
+  /** The row keeps the room of a chevron. */
+  gutter: boolean
+  namesGoal?: boolean
+  /** How many levels the row stands below the row of no shown parent. */
+  depth?: number
+  /** Where the row stands in the tree of its group. */
+  place?: TreePlace
+  /** The lines of the row that it stands below, which go on past it. */
+  passing?: TreePlace
+  /** The dependency that the row stands under. */
+  under?: TaskRowDto
+  /** The row does not stand under its original task. */
+  apart?: boolean
+  subtasks?: Subtasks
+}) {
+  const { key, host, task, steps, goal, original } = row
+  const { attentionOf, titles, showHost, activeOnly, folds } = rowProps
+  const own = attentionOf(host)
+  const below = subtasks?.get(key)
+  const lane = `task:${task.id}`
+  const collapsed = folds.isCollapsed(lane, foldedAtFirst(task))
+  // The lines of the tree go on past the blocks and the subtasks of the row.
+  const lines = place ?? passing
+  const lineage = (
+    <>
+      <TaskRow
+        host={host}
+        task={task}
+        steps={steps}
+        attention={own.byTask.get(task.id)}
+        goal={namesGoal ? goal : undefined}
+        inset={inset}
+        place={place}
+        under={under?.title}
+        dependencies={(task.depends_on ?? [])
+          .filter((id) => id !== under?.id)
+          .map((id) => ({ id, title: titles.get(rowKey(host, id)) }))}
+        original={
+          original && { host: original.host, id: original.task.id, title: original.task.title }
+        }
+        apart={apart}
+        depth={depth}
+        gutter={gutter}
+        fold={
+          below && (
+            <FoldToggle
+              lane={lane}
+              title={task.title}
+              collapsed={collapsed}
+              refocus={folds.refocus}
+              onToggle={() => folds.setCollapsed(lane, !collapsed)}
+              className="size-5"
+            />
+          )
+        }
+        passing={passing}
+        // Only a subtask that stands under no row of its parent links to it.
+        parentId={depth === 0 ? (task.parent_id ?? undefined) : undefined}
+        showHost={showHost}
+        activeOnly={activeOnly}
+      />
+      <AttentionBlocks
+        items={own.blocksByTask.get(task.id)}
+        place={lines}
+        start={rowStart(inset, gutter)}
+      />
+      {collapsed
+        ? null
+        : below?.map((subtask) => (
+            <RowWithSubtasks
+              key={subtask.key}
+              row={subtask}
+              inset={inset}
+              // Each row below a parent keeps the room of a chevron, so a
+              // subtask stands one level after the icon of its parent.
+              gutter
+              depth={depth + 1}
+              passing={lines}
+              subtasks={subtasks}
+              {...rowProps}
+            />
+          ))}
+    </>
+  )
+  if (!below) return lineage
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: this group is not a form control
+    <div role="group" aria-label={`${task.title}: Subtasks`} className={BOARD_LINE}>
+      {lineage}
+    </div>
+  )
 }
 
 /** One muted line in place of the rows of a group that has none to show. */
@@ -647,6 +785,7 @@ function GoalGroup({
   goal,
   rows,
   paired,
+  subtasks,
   unread,
   visible,
   collapsed,
@@ -658,6 +797,8 @@ function GoalGroup({
   rows: BoardRow[]
   /** The reviews and babysits of the goal's tasks. */
   paired: BoardRow[]
+  /** The shown subtasks of each parent, which stand below it. */
+  subtasks: Subtasks
   /**
    * The goal's host has not given its tasks, or has pages of them left: the
    * goal's counts are not known, and an empty goal is not "No tasks".
@@ -705,7 +846,7 @@ function GoalGroup({
       {collapsed ? null : shown.length === 0 ? (
         <Placeholder text={placeholderText(goal, tasks, unread)} />
       ) : (
-        <BoardRows rows={[...shown, ...paired]} inset {...rowProps} />
+        <BoardRows rows={[...shown, ...paired]} inset subtasks={subtasks} {...rowProps} />
       )}
     </div>
   )
@@ -757,6 +898,7 @@ function FoldToggle({
   collapsed,
   refocus,
   onToggle,
+  className,
 }: {
   /** What the fold is kept under (`collapsed-lanes.ts`). */
   lane: string
@@ -764,6 +906,7 @@ function FoldToggle({
   collapsed: boolean
   refocus: RefObject<string | null>
   onToggle: () => void
+  className?: string
 }) {
   const button = useRef<HTMLButtonElement>(null)
   // Runs after each render: the button of the other state is the one mounted now.
@@ -779,6 +922,7 @@ function FoldToggle({
       size="icon-xs"
       aria-expanded={!collapsed}
       aria-label={`${collapsed ? "Expand" : "Collapse"} ${title}`}
+      className={className}
       onClick={() => {
         refocus.current = lane
         onToggle()
@@ -976,6 +1120,7 @@ function boardRow(row: BoardTask, goal?: HostRow<GoalDto>): BoardRow {
     steps: goal ? goal.steps : (row.steps ?? []),
     goal,
     dependsOn: (row.depends_on ?? []).map((id) => rowKey(row.host, id)),
+    parentKey: row.parent_id ? rowKey(row.host, row.parent_id) : undefined,
   }
 }
 

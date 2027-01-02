@@ -171,6 +171,12 @@ impl Launcher {
             };
         }
         Ok(match seat {
+            // The agent of a fan-out step loads what it was staffed with, as
+            // each other step agent does.
+            Seat::Orchestrator if session.orchestrates_task() => match &session.task_agent_id {
+                Some(id) => self.store.agent_skills(id).await?,
+                None => Vec::new(),
+            },
             Seat::Orchestrator => {
                 let goal_id = session.goal_id.as_deref().context("no goal")?;
                 let repository = self.store.get_goal_repository(goal_id).await?;
@@ -231,6 +237,18 @@ impl Launcher {
     }
 
     /// [`Self::spawn_ctx`] with the skills already decided.
+    /// Whether the requester of `session` is the user: its task has no parent
+    /// and no goal, so it has no orchestrator
+    /// (prompts-and-simplified-technical-english, "Requester by the parent of
+    /// a task").
+    async fn user_is_requester(&self, session: &AgentSession) -> Result<bool> {
+        let Some(task_id) = &session.task_id else {
+            return Ok(false);
+        };
+        let task = self.store.get_task(task_id).await?;
+        Ok(task.goal_id.is_none() && task.parent_id.is_none())
+    }
+
     async fn spawn_ctx_with(
         &self,
         session: &AgentSession,
@@ -247,13 +265,22 @@ impl Launcher {
         // still open any skill the link carries, and a resume never keeps a
         // stale link behind an empty staffing.
         let skills_dir = link_skills(&run_dir, &self.cfg.skills_dir)?;
+        // The agent of a step has the agent's texts, and so has the agent of
+        // a fan-out step, whose seat is the orchestrator's
+        // (goal-and-task-lifecycle, "Orchestrator of a subtask").
+        let step_agent = session.pull_request_id.is_none() && session.is_step_agent();
+        let user_requester = step_agent && self.user_is_requester(session).await?;
         let system_prompt = match session.pull_request_id {
             Some(_) => prompts::pull_request_system_prompt(seat, &skills, Some(&skills_dir)),
+            None if step_agent => {
+                prompts::step_system_prompt(user_requester, &skills, Some(&skills_dir))
+            }
             None => prompts::system_prompt(seat, &skills, Some(&skills_dir)),
         };
         let skill_index = prompts::skill_index(&skills, Some(&skills_dir));
         let text_seat = match session.pull_request_id {
             Some(_) => prompts::pull_request_seat(seat),
+            None if step_agent => Seat::Agent,
             None => seat,
         };
         let skill_supplements = prompts::skill_supplements(text_seat, &skills);
@@ -309,6 +336,7 @@ impl Launcher {
             system_prompt,
             skill_index,
             skill_supplements,
+            user_requester,
             tool_env,
             skills_dir: Some(skills_dir),
             initial_prompt,
@@ -502,7 +530,7 @@ impl Launcher {
             })
             .await?;
         for s in sessions.into_iter().rev() {
-            if s.seat() == Some(Seat::Agent)
+            if s.is_step_agent()
                 && s.task_agent_id.as_deref() == Some(agent_id)
                 && let Some(internal) = self.has_conversation(&s).await?
             {
@@ -586,8 +614,7 @@ impl Launcher {
                 && previous.task_id == session.task_id
                 && previous.pull_request_id == session.pull_request_id
                 && previous.seat() == session.seat()
-                && (previous.seat() != Some(Seat::Agent)
-                    || previous.task_agent_id == session.task_agent_id)
+                && (!previous.is_step_agent() || previous.task_agent_id == session.task_agent_id)
                 && previous.attention_reason().is_some()
             {
                 tracing::info!(
@@ -691,10 +718,18 @@ impl Launcher {
     /// the old one stays as history. The scheduler supplies the durable column
     /// prompt after this launch.
     pub async fn start_step_agent(&self, task: &Task, agent: &TaskAgent) -> Result<AgentSession> {
+        // The agent of a fan-out step has the orchestrator seat, and each
+        // other step agent the agent seat (workflows, "Subflow of a fan-out
+        // step").
+        let steps = self.store.task_steps(task).await?;
+        let seat = match ariadne_store::works_fan_out(&steps, &agent.step) {
+            true => Seat::Orchestrator,
+            false => Seat::Agent,
+        };
         self.assert_no_live_session(
             task.goal_id.as_deref(),
             Some(&task.id),
-            Seat::Agent,
+            seat,
             Some(&agent.id),
         )
         .await?;
@@ -725,7 +760,7 @@ impl Launcher {
                     .create_session(NewSession {
                         goal_id: task.goal_id.clone(),
                         task_id: Some(task.id.clone()),
-                        seat: Some(Seat::Agent),
+                        seat: Some(seat),
                         task_agent_id: Some(agent.id.clone()),
                         model: agent.model.clone(),
                         effort: agent.effort.clone(),
@@ -756,15 +791,46 @@ impl Launcher {
         previous: &str,
     ) -> Result<String> {
         let task = self.store.get_task(&task.id).await?;
-        let repo = self.store.get_repository(&task.repo_id).await?;
-        Ok(prompts::step_briefing(
+        let repo = self.briefed_repository(&task).await?;
+        let briefing = prompts::step_briefing(
             prompts::template_for(PromptKind::StepBriefing),
             &task,
             &repo,
             &self.store.task_base_branch(&task).await?,
             step,
             previous,
+        );
+        // The agent of a fan-out step staffs each subtask on the steps of the
+        // subflow, so its briefing names them (planning-a-goal, "Content of
+        // the orchestrator briefing").
+        let Some(subflow) = &step.subflow else {
+            return Ok(briefing);
+        };
+        let workflow = self
+            .store
+            .task_workflow(&task.id)
+            .await?
+            .unwrap_or_default();
+        Ok(format!(
+            "{briefing}\n\n{}",
+            prompts::subflow_briefing(&workflow, step, subflow)
         ))
+    }
+
+    /// The repository of `task` as a briefing names it. The `Repo:` line of a
+    /// subtask is the checkout that holds its base branch: the worktree of
+    /// its parent, where the parent has one, and else the primary checkout
+    /// (prompts-and-simplified-technical-english, "Repo line of a subtask
+    /// briefing").
+    async fn briefed_repository(&self, task: &Task) -> Result<Repository> {
+        let mut repo = self.store.get_repository(&task.repo_id).await?;
+        if let Some(parent) = self.store.parent_of(task).await?
+            && let Some(worktree) = parent.worktree_path
+            && Path::new(&worktree).is_dir()
+        {
+            repo.path = worktree;
+        }
+        Ok(repo)
     }
 
     /// The briefing of the column's entry that `transitions` ends on, and
@@ -862,7 +928,7 @@ impl Launcher {
     /// calls that end it.
     pub async fn task_first_briefing(&self, task: &Task) -> Result<String> {
         let task = self.store.get_task(&task.id).await?;
-        let repo = self.store.get_repository(&task.repo_id).await?;
+        let repo = self.briefed_repository(&task).await?;
         let base = self.store.task_base_branch(&task).await?;
         Ok(prompts::task_briefing(&task, &repo, &base))
     }
@@ -1166,7 +1232,7 @@ impl Launcher {
         {
             anyhow::bail!("cannot switch a session of a cancelled goal");
         }
-        if old.seat() == Some(Seat::Agent)
+        if old.is_step_agent()
             && let Some(task_id) = &old.task_id
         {
             anyhow::ensure!(
@@ -1251,9 +1317,11 @@ impl Launcher {
 
         let plan = match old.seat() {
             None => anyhow::bail!("session has no seat"),
-            Some(Seat::Orchestrator) => self.orchestrator_switch(&old).await?,
+            Some(Seat::Orchestrator) if !old.orchestrates_task() => {
+                self.orchestrator_switch(&old).await?
+            }
             Some(_) if old.pull_request_id.is_some() => self.pull_request_switch(&old).await?,
-            Some(Seat::Agent) => self.agent_switch(&old).await?,
+            Some(Seat::Agent | Seat::Orchestrator) => self.agent_switch(&old).await?,
             Some(Seat::Reviewer | Seat::Keeper | Seat::Explainer) => {
                 anyhow::bail!("a review or keeper session works for a request")
             }
@@ -1322,7 +1390,7 @@ impl Launcher {
             (Some(Seat::Orchestrator), _, Some(goal_id)) => {
                 self.store.set_goal_pin(goal_id, pin).await?;
             }
-            (Some(Seat::Agent), Some(agent_id), _) => {
+            (Some(Seat::Agent | Seat::Orchestrator), Some(agent_id), _) => {
                 self.store.set_agent_pin(agent_id, pin).await?;
             }
             _ => {}
@@ -1338,7 +1406,7 @@ impl Launcher {
             return Ok(None);
         }
         match session.seat() {
-            Some(Seat::Orchestrator) => {
+            Some(Seat::Orchestrator) if !session.orchestrates_task() => {
                 let goal = self.store.session_goal(session).await?;
                 let template = prompts::template_for(PromptKind::OrchestratorResume);
                 Ok(Some((
@@ -1346,7 +1414,7 @@ impl Launcher {
                     PromptKind::OrchestratorResume,
                 )))
             }
-            Some(Seat::Agent) => {
+            Some(Seat::Agent | Seat::Orchestrator) => {
                 let Some(task_id) = session.task_id.as_deref() else {
                     return Ok(None);
                 };

@@ -126,6 +126,9 @@ pub(crate) const ERROR: Style = red().bold();
 /// The status of a task in progress that waits for the approval of the user.
 pub(crate) const NEEDS_APPROVAL: &str = "in progress · needs approval";
 
+/// The status of a task in progress that waits for the end of its subtasks.
+pub(crate) const WAITS_FOR_SUBTASKS: &str = "in progress · waits for subtasks";
+
 /// A glyph and a colour for one status, in any of the three lifecycles —
 /// task, goal and session all pass through here so that "done" looks the same
 /// whatever is done.
@@ -141,6 +144,8 @@ pub(crate) fn status(word: &str) -> (Style, Option<char>) {
         "ready" | "in_progress" | "planning" | "active" | "starting" | "running" => {
             (blue(), Some(RUNNING))
         }
+        // Its subtasks do the work meanwhile.
+        WAITS_FOR_SUBTASKS => (blue(), Some(RUNNING)),
         "finished" | "completed" => (green(), Some(DONE)),
         // A session that exited did its work and stopped: done, not failed.
         "exited" => (grey(), Some(DONE)),

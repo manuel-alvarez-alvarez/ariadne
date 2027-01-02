@@ -150,6 +150,26 @@ pub(super) async fn open_pull_request(
         )));
     }
 
+    // The base of a subtask is the branch of its parent, which the remote
+    // can lack. The daemon pushes it first, and only where the remote has no
+    // such branch (pull-requests, "Request of a subtask").
+    if task.is_subtask()
+        && state
+            .launcher
+            .git
+            .remote_branch_tip(&repo_path, &forge.remote, &base)
+            .await
+            .map_err(unresolved)?
+            .is_none()
+    {
+        state
+            .launcher
+            .git
+            .push_branch(&repo_path, &forge.remote, &base)
+            .await
+            .map_err(unresolved)?;
+    }
+
     // The host rides along: a repository on an enterprise host is opened
     // there, not on the CLI's default one.
     let slug = format!("{}/{}/{}", forge.host, forge.owner, forge.name);

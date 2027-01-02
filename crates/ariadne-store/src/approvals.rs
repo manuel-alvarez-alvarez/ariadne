@@ -106,6 +106,16 @@ impl Store {
         };
         let steps = Self::task_steps_in_tx(&mut tx, &task).await?;
         let at = Self::current_step(&task, &steps)?;
+        // The approval of a fan-out step passes it: the task stays on the
+        // step and waits for its subtasks (workflows, "Pass of a fan-out
+        // step").
+        if steps[at].fans_out() {
+            let pass =
+                Self::pass_in_tx(&mut tx, &task, &steps[at].id, Actor::User, &reason).await?;
+            let end = Self::end_fan_out_in_tx(&mut tx, task_id).await?;
+            tx.commit().await?;
+            return self.publish_moves(task_id, [Some(pass), end]).await;
+        }
         let transition = match steps.get(at + 1) {
             Some(next) => {
                 Self::step_transition_in_tx(&mut tx, &task, &next.id, Actor::User, &reason, None)

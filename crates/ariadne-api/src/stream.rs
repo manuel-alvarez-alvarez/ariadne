@@ -54,6 +54,17 @@ pub struct DeletedDto {
     pub id: String,
 }
 
+/// Payload of `task_deleted`: the id of the gone task, and its parent where
+/// it was a subtask.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TaskDeletedDto {
+    pub id: String,
+    /// The parent of a deleted subtask. Null for a task with no parent.
+    #[serde(default)]
+    #[schema(required = true)]
+    pub parent_id: Option<String>,
+}
+
 /// Payload of the `heartbeat` control event.
 ///
 /// Sent when a connection opens and on every idle interval afterwards, so a
@@ -115,7 +126,7 @@ pub enum DomainEvent {
     /// Covers status transitions, edits, stall flags and worktree changes.
     TaskUpdated(TaskUpdatedDto),
     /// A task that ended was deleted, its sessions with it.
-    TaskDeleted(DeletedDto),
+    TaskDeleted(TaskDeletedDto),
     /// Covers commits made in the task's worktree: the branch head moved, so
     /// the task's diff against its base is no longer the one a client holds.
     TaskBranchUpdated(TaskBranchDto),
@@ -283,6 +294,10 @@ pub struct EventStreamQuery {
     pub goal: Option<String>,
     /// Only events belonging to this task.
     pub task: Option<String>,
+    /// Only events belonging to this task or to a subtask below it. Refused
+    /// beside `task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     /// The persistent daemon ID of a source daemon that follows this stream.
     /// The stream also carries `source_post` frames (`SourcePostDto`): the
     /// posts of worker agents to the orchestrator of that source.

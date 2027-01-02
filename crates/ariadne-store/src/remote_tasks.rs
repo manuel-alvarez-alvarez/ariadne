@@ -79,7 +79,41 @@ pub enum RevokeOutcome {
     Changed,
 }
 
-const TASK_STEPS: &str = "SELECT COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY ordinal";
+const TASK_STEPS: &str = "SELECT fan_out, COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT '' AS fan_out, goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY fan_out, ordinal";
+
+/// A saved step with the fan-out step that holds it: the ids from the list of
+/// the task down to that step, with `/` between them. Empty for a step of the
+/// list of the task.
+#[derive(sqlx::FromRow)]
+pub(crate) struct SavedStepRow {
+    pub(crate) fan_out: String,
+    #[sqlx(flatten)]
+    pub(crate) step: GoalStep,
+}
+
+/// The steps of one task from its `rows`, each fan-out step with its subflow.
+pub(crate) fn step_tree(rows: Vec<SavedStepRow>) -> Vec<GoalStep> {
+    fn list(
+        held: &mut std::collections::HashMap<String, Vec<GoalStep>>,
+        path: &str,
+    ) -> Option<Vec<GoalStep>> {
+        let mut steps = held.remove(path)?;
+        steps.sort_by_key(|step| step.ordinal);
+        for step in &mut steps {
+            let inner = match path {
+                "" => step.id.clone(),
+                _ => format!("{path}/{}", step.id),
+            };
+            step.subflow = list(held, &inner);
+        }
+        Some(steps)
+    }
+    let mut held: std::collections::HashMap<String, Vec<GoalStep>> = Default::default();
+    for row in rows {
+        held.entry(row.fan_out).or_default().push(row.step);
+    }
+    list(&mut held, "").unwrap_or_default()
+}
 
 impl Store {
     /// The workflow saved on a goal-less task.
@@ -142,16 +176,38 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
         }
-        for step in steps {
-            sqlx::query("INSERT INTO remote_task_steps (task_id, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-                .bind(&id).bind(step.ordinal).bind(step.id).bind(step.title).bind(step.description)
-                .bind(step.skills).bind(step.ranks).bind(step.session).bind(step.gates).execute(&mut *tx).await?;
-        }
+        Self::save_steps_in_tx(&mut tx, &id, &steps).await?;
         Self::staff_agents_in_tx(&mut tx, &id, &agents).await?;
         tx.commit().await?;
         let task = self.get_task(&id).await?;
         self.publish(Change::TaskCreated(task.clone()));
         Ok(task)
+    }
+
+    /// Write `steps` as the saved steps of task `id`, each fan-out step with
+    /// its subflow (workflows, "Saved steps of a task").
+    pub(crate) async fn save_steps_in_tx(
+        tx: &mut Transaction<'_, Sqlite>,
+        id: &str,
+        steps: &[GoalStep],
+    ) -> Result<()> {
+        let mut lists = vec![(String::new(), steps)];
+        while let Some((fan_out, steps)) = lists.pop() {
+            for (ordinal, step) in steps.iter().enumerate() {
+                sqlx::query("INSERT INTO remote_task_steps (task_id, fan_out, ordinal, id, title, description, skills, ranks, session, gates) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    .bind(id).bind(&fan_out).bind(ordinal as i64).bind(&step.id).bind(&step.title)
+                    .bind(&step.description).bind(&step.skills).bind(&step.ranks)
+                    .bind(&step.session).bind(&step.gates).execute(&mut **tx).await?;
+                if let Some(subflow) = &step.subflow {
+                    let inner = match fan_out.as_str() {
+                        "" => step.id.clone(),
+                        _ => format!("{fan_out}/{}", step.id),
+                    };
+                    lists.push((inner, subflow));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Refuse what [`Store::create_standalone_task`] refuses of a workflow
@@ -165,9 +221,13 @@ impl Store {
     ) -> Result<()> {
         let mut agents = agents.to_vec();
         let mut tx = self.w().begin().await?;
-        Self::standalone_steps_in_tx(&mut tx, workflow, landing, &mut agents).await?;
-        for skill in agents.iter().flat_map(|agent| &agent.skills) {
-            Self::check_agent_skill_in_tx(&mut tx, skill, false).await?;
+        let steps = Self::standalone_steps_in_tx(&mut tx, workflow, landing, &mut agents).await?;
+        for agent in &agents {
+            let fans_out = crate::works_fan_out(&steps, &agent.step);
+            for skill in &agent.skills {
+                let own = fans_out && crate::SkillSeat::of(skill) == crate::SkillSeat::Orchestrator;
+                Self::check_agent_skill_in_tx(&mut tx, skill, own).await?;
+            }
         }
         Ok(())
     }
@@ -316,27 +376,32 @@ impl Store {
             .await
     }
 
+    /// The steps that `task` walks, in order: its own saved steps, or the
+    /// columns of its goal. A fan-out step holds its subflow, which the task
+    /// itself does not walk.
     pub async fn task_steps(&self, task: &Task) -> Result<Vec<GoalStep>> {
-        Ok(sqlx::query_as(TASK_STEPS)
+        let rows = sqlx::query_as(TASK_STEPS)
             .bind(&task.goal_id)
             .bind(&task.id)
             .bind(&task.goal_id)
             .bind(&task.id)
             .fetch_all(self.r())
-            .await?)
+            .await?;
+        Ok(step_tree(rows))
     }
 
     pub(crate) async fn task_steps_in_tx(
         tx: &mut Transaction<'_, Sqlite>,
         task: &Task,
     ) -> Result<Vec<GoalStep>> {
-        Ok(sqlx::query_as(TASK_STEPS)
+        let rows = sqlx::query_as(TASK_STEPS)
             .bind(&task.goal_id)
             .bind(&task.id)
             .bind(&task.goal_id)
             .bind(&task.id)
             .fetch_all(&mut **tx)
-            .await?)
+            .await?;
+        Ok(step_tree(rows))
     }
 
     /// Repeat creation without replacing an edited draft or a running task.

@@ -61,8 +61,19 @@ pub(super) async fn post_to_session(
             "task {id} is a task of another goal, so you cannot post to it"
         )));
     }
-    ensure_task_scope(&ctx, &id)
-        .map_err(|_| ApiError::bad_request(format!("task {id} is not your own task")))?;
+    match (&sender.task_id, &task.goal_id) {
+        // A task with no goal posts inside its tree: the task with no parent
+        // above it, and each task below that one.
+        (Some(own), None) => {
+            if state.store.top_task_id(own).await? != state.store.top_task_id(&id).await? {
+                return Err(ApiError::bad_request(format!(
+                    "task {id} is a task of another tree, so you cannot post to it"
+                )));
+            }
+        }
+        _ => ensure_task_scope(&ctx, &id)
+            .map_err(|_| ApiError::bad_request(format!("task {id} is not your own task")))?,
+    }
     if let Some(reference) = state.store.source_task_reference(&id).await? {
         return to_worker(&state, sender, &reference, req.to.trim(), body).await;
     }
@@ -155,6 +166,22 @@ async fn deliver(
     // The addresses that work now: the orchestrator and the agent of the
     // current column, each with a live session that is not the sender's own.
     let orchestrator = match (&source, sender) {
+        // The orchestrator of a subtask is the agent of its fan-out step, in
+        // its parent. A task with no parent and no goal has none.
+        _ if task.is_subtask() => match step_orchestrator(state, task).await? {
+            Some(agent) => live_session(
+                state,
+                SessionFilter {
+                    task_id: task.parent_id.clone(),
+                    live_only: true,
+                    ..Default::default()
+                },
+                |s| s.task_agent_id.as_deref() == Some(agent.as_str()) && !sender.is(s),
+            )
+            .await?
+            .map(|session| Orchestrator::Local(Box::new(session))),
+            None => None,
+        },
         _ if task.goal_id.is_none() => None,
         (_, Sender::Source(_)) => None,
         (Some(context), _) => state
@@ -306,14 +333,37 @@ async fn deliver(
             "your orchestrator".to_string(),
             "to `orchestrator`".to_string(),
         ),
-        Sender::Session(session) if session.seat() == Some(Seat::Orchestrator) => (
-            "your orchestrator".to_string(),
-            "to `orchestrator`".to_string(),
-        ),
-        Sender::Session(session) => {
-            let column = column_of(session)?;
-            agent_sender(&column, id, &task.title)
+        // The orchestrator of a goal, and the agent of the fan-out step that
+        // the task belongs to. On each other task, that agent is the agent of
+        // its column.
+        Sender::Session(session)
+            if session.seat() == Some(Seat::Orchestrator)
+                && (!session.orchestrates_task() || session.task_id == task.parent_id) =>
+        {
+            (
+                "your orchestrator".to_string(),
+                "to `orchestrator`".to_string(),
+            )
         }
+        // A sender of another task of the tree speaks for its own task, so
+        // the answer goes back to that task.
+        Sender::Session(session) => match session.task_id.as_deref().filter(|own| own != id) {
+            Some(own) => {
+                let own_task = state.store.get_task(own).await?;
+                let agent = state
+                    .store
+                    .list_task_agents(own)
+                    .await?
+                    .into_iter()
+                    .find(|agent| Some(&agent.id) == session.task_agent_id.as_ref())
+                    .ok_or_else(|| ApiError::bad_request("your session is staffed on no column"))?;
+                agent_sender(&agent.step, own, &own_task.title)
+            }
+            None => {
+                let column = column_of(session)?;
+                agent_sender(&column, id, &task.title)
+            }
+        },
     };
     let text = prompts::post_briefing(&from, body, &answer);
     state
@@ -441,6 +491,24 @@ pub(crate) fn agent_sender(column: &str, id: &str, title: &str) -> (String, Stri
         format!(r#"the {column} agent of task {id} "{title}""#),
         format!("to `{column}` and task `{id}`"),
     )
+}
+
+/// The id of the agent of the fan-out step that subtask `task` belongs to, in
+/// its parent (goal-and-task-lifecycle, "Orchestrator of a subtask").
+async fn step_orchestrator(state: &AppState, task: &Task) -> ApiResult<Option<String>> {
+    let (Some(parent), Some(step)) = (&task.parent_id, &task.parent_step) else {
+        return Ok(None);
+    };
+    let parent = state.store.get_task(parent).await?;
+    let steps = state.store.task_steps(&parent).await?;
+    let column = ariadne_store::agent_column(&steps, step);
+    Ok(state
+        .store
+        .list_task_agents(&parent.id)
+        .await?
+        .into_iter()
+        .find(|agent| agent.step == column)
+        .map(|agent| agent.id))
 }
 
 /// The sentence that names each address that works now, or says none does.

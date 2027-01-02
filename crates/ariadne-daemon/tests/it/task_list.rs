@@ -347,7 +347,7 @@ async fn each_row_of_the_list_holds_the_parts_of_its_own_task() {
         );
         assert_eq!(
             remote["steps"],
-            json!([{"id": "develop", "title": "Develop"}])
+            json!([{"id": "develop", "title": "Develop", "form": "agent"}])
         );
     }
 }
@@ -666,4 +666,88 @@ async fn the_live_tasks_are_those_of_live_goals_and_the_unended_ones_with_no_goa
     assert_eq!(page["next_cursor"], Value::Null);
     let all: Value = h.get("/v1/tasks?limit=200").await;
     assert_eq!(all["total"], 5);
+}
+
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids
+}
+
+/// `top`, `parent` and `tree` narrow the list at the daemon, and a parent row
+/// counts the subtasks of its fan-out step (http-api-event-stream-and-usage,
+/// "Filters of the tree in the task list", "Tree filter", "Count of the
+/// subtasks in a read").
+#[tokio::test]
+async fn the_tree_filters_narrow_the_list() {
+    use crate::subtasks::{APPROVED_FAN, fanned, subtask, task_on};
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let first = subtask(&h, &task, &plan, "Write the store").await;
+    let second = subtask(&h, &task, &plan, "Write the route").await;
+    let other = task_on(&h, "approved-fan", APPROVED_FAN, &["plan", "validate"]).await;
+
+    let listed = async |uri: &str| -> Vec<String> {
+        let page: Value = h.get(uri).await;
+        sorted(ids(&page))
+    };
+    assert_eq!(
+        listed("/v1/tasks?top=true").await,
+        sorted(vec![task.id.clone(), other.id.clone()])
+    );
+    assert_eq!(
+        listed(&format!("/v1/tasks?parent={}", task.id)).await,
+        sorted(vec![first.id.clone(), second.id.clone()])
+    );
+    assert_eq!(
+        listed(&format!("/v1/tasks?tree={}", task.id)).await,
+        sorted(vec![task.id.clone(), first.id.clone(), second.id.clone()])
+    );
+    assert_eq!(
+        listed(&format!("/v1/tasks?tree={}", first.id)).await,
+        vec![first.id.clone()]
+    );
+
+    let page: Value = h.get(&format!("/v1/tasks?tree={}", task.id)).await;
+    let rows = page["tasks"].as_array().unwrap();
+    let parent = row(rows, &task.id);
+    assert_eq!(parent["parent_id"], Value::Null);
+    assert_eq!(
+        parent["subtasks"],
+        json!([{"step": "plan", "all": 2, "done": 0, "failed": 0}])
+    );
+    let child = row(rows, &first.id);
+    assert_eq!(child["parent_id"], task.id);
+    assert_eq!(child["parent_step"], "plan");
+}
+
+/// `live` keeps a whole tree while its top task is open, an ended subtask
+/// too, and drops the whole tree when the top task ends
+/// (http-api-event-stream-and-usage, "Live trees filter").
+#[tokio::test]
+async fn a_live_list_keeps_a_whole_tree() {
+    use crate::subtasks::{fanned, finish, on_step, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let item = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    finish(&h, &item).await;
+    on_step(&h, &task, "validate").await;
+    assert_eq!(h.status(&item.id).await, TaskStatus::Finished);
+
+    let live: Value = h.get("/v1/tasks?live=true").await;
+    assert_eq!(
+        sorted(ids(&live)),
+        sorted(vec![task.id.clone(), item.id.clone()])
+    );
+
+    let validate = session_at(&h, &task, "validate").await;
+    h.complete_step(&task, &validate, "The work is valid.")
+        .await;
+    assert_eq!(h.status(&task.id).await, TaskStatus::Finished);
+    let live: Value = h.get("/v1/tasks?live=true").await;
+    assert_eq!(ids(&live), Vec::<String>::new());
 }

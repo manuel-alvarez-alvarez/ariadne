@@ -51,6 +51,8 @@ interface TaskListFilters {
    * Ariadne does not know it, and lists every task.
    */
   live?: true
+  /** The subtasks of this task alone. */
+  parent?: string
 }
 
 /** The most `GET /v1/tasks` hands back in one page. */
@@ -72,6 +74,7 @@ export function taskListQueryOptions(host: Host, filters: TaskListFilters = {}) 
                 goal: filters.goal,
                 status: filters.status,
                 live: filters.live,
+                parent: filters.parent,
                 limit: PAGE_LIMIT,
                 cursor: pageParam ?? undefined,
               },
@@ -227,6 +230,21 @@ export function useCreateStandaloneTask() {
     mutationFn: (body: CreateStandaloneTaskRequest) =>
       unwrap(api(LOCAL_HOST).POST("/v1/tasks", { body })),
     onSuccess: (task) => cacheRow(queryClient, qk.tasks, LOCAL_HOST, task),
+  })
+}
+
+/**
+ * `POST /v1/tasks` with a `parent_id` — the submit of the form of a new
+ * subtask. The subtask stays on the daemon of its parent, so the create goes
+ * to `host`, where the parent is. The daemon refuses one whose parent has left
+ * its fan-out step, and the form shows that refusal.
+ */
+export function useCreateSubtask(host: Host) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: CreateStandaloneTaskRequest) =>
+      unwrap(api(host).POST("/v1/tasks", { body })),
+    onSuccess: (task) => cacheRow(queryClient, qk.tasks, host, task),
   })
 }
 

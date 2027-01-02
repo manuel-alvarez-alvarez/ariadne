@@ -11,9 +11,7 @@
 //! name is free to delete. A repository default and an include of another
 //! workflow each keep a reference to the catalog name that blocks a deletion.
 
-use ariadne_core::workflow::{
-    self, WorkflowCatalog, WorkflowEntry, WorkflowParseError, WorkflowStep,
-};
+use ariadne_core::workflow::{self, WorkflowCatalog, WorkflowEntry, WorkflowParseError};
 
 use crate::defaults::{
     BUILTIN_WORKFLOWS, DEFAULT_WORKFLOW, default_workflow_document, is_pr_operation_workflow,
@@ -139,6 +137,21 @@ impl Store {
 
     pub async fn get_workflow(&self, name: &str) -> Result<Workflow> {
         self.fetch_by("workflow", "workflows", "name", name).await
+    }
+
+    /// Whether workflow `name` has a fan-out step: a task on it has subtasks,
+    /// which run on its daemon. False for a workflow that cannot run.
+    pub async fn workflow_fans_out(&self, name: &str) -> Result<bool> {
+        // A name that no workflow of the catalog has fans out nothing: the
+        // create gives its own reason for that name.
+        let workflow = match self.get_workflow(name).await {
+            Ok(workflow) => workflow,
+            Err(StoreError::NotFound { .. }) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(workflow
+            .runnable_steps()
+            .is_ok_and(|steps| steps.iter().any(GoalStep::fans_out)))
     }
 
     pub async fn list_workflows(&self) -> Result<Vec<Workflow>> {
@@ -358,47 +371,63 @@ fn refuse_broken_include(catalog: &WorkflowCatalog, name: &str) -> Result<()> {
 }
 
 impl Workflow {
-    /// The columns that a goal or a task on this workflow saves. Refused where
-    /// the document does not parse, and where it has a part that no engine
-    /// runs yet.
+    /// The steps that a task on this workflow saves, each fan-out step with
+    /// its subflow. Refused where the document does not parse, and where it
+    /// has a part that no engine runs yet.
     pub(crate) fn runnable_steps(&self) -> Result<Vec<GoalStep>> {
-        let name = &self.name;
-        let parsed = self.parsed().map_err(|e| {
+        saved_list(&self.name, &self.readable()?.steps, true)
+    }
+
+    /// The columns that a goal on this workflow saves. A goal runs no subflow:
+    /// its orchestrator creates each of its tasks.
+    pub(crate) fn goal_columns(&self) -> Result<Vec<GoalStep>> {
+        saved_list(&self.name, &self.readable()?.steps, false)
+    }
+
+    fn readable(&self) -> Result<workflow::Workflow> {
+        self.parsed().map_err(|e| {
             StoreError::Invalid(format!(
-                "workflow {name} cannot be read, so nothing runs on it: {e}"
+                "workflow {} cannot be read, so nothing runs on it: {e}",
+                self.name
             ))
-        })?;
-        parsed
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(ordinal, entry)| {
-                let part = match entry {
-                    WorkflowEntry::Include(include) => {
-                        format!("the include of {}", include.workflow)
-                    }
-                    WorkflowEntry::Step(step) => match part_with_no_engine(step) {
-                        Some(part) => format!("{part} of the step {}", step.id),
-                        None => return Ok(GoalStep::of(ordinal, step)),
-                    },
-                };
-                Err(StoreError::Invalid(format!(
-                    "workflow {name} cannot run yet: this release does not run {part}"
-                )))
-            })
-            .collect()
+        })
     }
 }
 
-/// The part of `step` that the engine does not run yet.
-fn part_with_no_engine(step: &WorkflowStep) -> Option<&'static str> {
-    if step.subflow.is_some() {
-        Some("the subflow")
-    } else if !step.members.is_empty() {
-        Some("the parallel list")
-    } else {
-        None
-    }
+/// The saved steps of the list `entries` of workflow `name`. `subflows` says
+/// whether the engine that takes them runs a subflow.
+fn saved_list(name: &str, entries: &[WorkflowEntry], subflows: bool) -> Result<Vec<GoalStep>> {
+    let refused = |part: String| {
+        StoreError::Invalid(format!(
+            "workflow {name} cannot run yet: this release does not run {part}"
+        ))
+    };
+    entries
+        .iter()
+        .enumerate()
+        .map(|(ordinal, entry)| {
+            let step = match entry {
+                WorkflowEntry::Include(include) => {
+                    return Err(refused(format!("the include of {}", include.workflow)));
+                }
+                WorkflowEntry::Step(step) => step,
+            };
+            if !step.members.is_empty() {
+                return Err(refused(format!(
+                    "the parallel list of the step {}",
+                    step.id
+                )));
+            }
+            let mut saved = GoalStep::of(ordinal, step);
+            if let Some(subflow) = &step.subflow {
+                if !subflows {
+                    return Err(refused(format!("the subflow of the step {}", step.id)));
+                }
+                saved.subflow = Some(saved_list(name, subflow, subflows)?);
+            }
+            Ok(saved)
+        })
+        .collect()
 }
 
 /// A [`WorkflowParseError`], said as invalid input naming the line it failed

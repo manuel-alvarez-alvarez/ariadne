@@ -16,6 +16,10 @@ use super::classify::{
 use super::convert::event_dto;
 use super::error::{ApiResult, Json};
 
+/// Why a list refuses the two task filters at once.
+pub(super) const TASK_AND_TREE: &str = "`task` and `tree` cannot both be set: `task` keeps one task, \
+     and `tree` keeps it with its subtasks";
+
 /// List agent events (poll with `after` for tailing, or read the newest with
 /// `order=desc` and walk back with `before`).
 #[utoipa::path(get, path = "/v1/events", tag = "events",
@@ -26,11 +30,15 @@ pub(crate) async fn list(
     Query(q): Query<EventListQuery>,
     Query(page): Query<Page>,
 ) -> ApiResult<Json<Vec<AgentEventDto>>> {
+    if q.task.is_some() && q.tree.is_some() {
+        return Err(super::error::ApiError::bad_request(TASK_AND_TREE));
+    }
     let events = state
         .store
         .list_events(EventFilter {
             session_id: q.session,
             task_id: q.task,
+            tree_id: q.tree,
             goal_id: q.goal,
             limit: page.limit(),
             after: page.after,

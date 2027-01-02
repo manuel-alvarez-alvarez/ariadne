@@ -520,6 +520,38 @@ impl Store {
 impl Store {
     /// [`Store::task_usage`] of each task in `task_ids`, a JSON array, by task
     /// id, in one query.
+    /// What each task in `task_ids` and the subtasks below it spent, at each
+    /// depth, by task id. A task whose tree spent nothing has no entry.
+    pub(crate) async fn usage_of_trees(
+        &self,
+        task_ids: &str,
+    ) -> Result<HashMap<String, TokenUsage>> {
+        #[derive(sqlx::FromRow)]
+        struct TreeRow {
+            task_id: String,
+            #[sqlx(flatten)]
+            usage: UsageRow,
+        }
+        let rows: Vec<TreeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "WITH RECURSIVE tree(top, id) AS (
+                 SELECT id, id FROM tasks WHERE id IN ({IDS})
+                 UNION ALL
+                 SELECT tree.top, t.id FROM tasks t JOIN tree ON t.parent_id = tree.id)
+             SELECT tree.top AS task_id, {SUMS}
+               FROM tree
+               JOIN agent_sessions s ON s.task_id = tree.id AND s.task_agent_id IS NOT NULL
+          LEFT JOIN session_usage u ON u.session_id = s.id
+           GROUP BY tree.top"
+        )))
+        .bind(task_ids)
+        .fetch_all(self.r())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.task_id, row.usage.into()))
+            .collect())
+    }
+
     pub(crate) async fn usage_of_tasks(
         &self,
         task_ids: &str,

@@ -180,7 +180,7 @@ describe("a deleted task", () => {
     queryClient.setQueryData(qk.sessions.list("local"), [])
     queryClient.setQueryData(qk.attention.list("local"), { items: [], complete: true })
 
-    dispatch(queryClient, { event: "task_deleted", data: { id: TASK.id } })
+    dispatch(queryClient, { event: "task_deleted", data: { id: TASK.id, parent_id: null } })
 
     expect(queryClient.getQueryData(qk.tasks.detail("local", TASK.id))).toBeUndefined()
     expect(stale(queryClient, qk.tasks.list("local"))).toBe(true)
@@ -300,7 +300,14 @@ describe("task events", () => {
 })
 
 describe("task lists", () => {
-  type Filters = { goal?: string; status?: TaskStatus; live?: true }
+  type Filters = {
+    goal?: string
+    status?: TaskStatus
+    live?: true
+    parent?: string
+    tree?: string
+    top?: true
+  }
 
   /** A task list with every task on its one page. */
   function list(...tasks: TaskDto[]): TaskPages {
@@ -384,24 +391,224 @@ describe("task lists", () => {
   })
 
   it("keeps an ended task of a goal in the live list, and takes out one with no goal", () => {
-    const client = new QueryClient()
     const alone = aTask({ id: "01A", goal_id: null, status: "in_progress" })
     const ofGoal = aTask({ id: "01B", goal_id: "goal", status: "in_progress" })
-    client.setQueryData(qk.tasks.list("local", { live: true }), list(alone, ofGoal))
+    const live = qk.tasks.list("local", { live: true })
+    /** The live list after the events, each on the list as the one before left it. */
+    function liveAfter(...events: TaskDto[]): string[] {
+      const client = new QueryClient()
+      client.setQueryData(live, list(alone, ofGoal))
+      for (const task of events) {
+        moved(client, task)
+        // The end of a task marks the list for a read. The next event finds
+        // the list as that read gives it: here, as the patch left it.
+        client.setQueryData(live, pages(client, { live: true }))
+      }
+      return ids(client, { live: true })
+    }
 
-    moved(client, { ...ofGoal, status: "finished" })
+    expect(liveAfter({ ...ofGoal, status: "finished" })).toEqual(["01B", "01A"])
+    expect(liveAfter({ ...ofGoal, status: "failed" })).toEqual(["01B", "01A"])
+    expect(liveAfter({ ...alone, status: "failed" })).toEqual(["01B"])
+    expect(liveAfter({ ...alone, status: "failed" }, { ...alone, status: "ready" })).toEqual([
+      "01B",
+      "01A",
+    ])
+    expect(liveAfter({ ...alone, status: "cancelled" })).toEqual(["01B"])
+    expect(liveAfter({ ...alone, status: "cancelled" }, { ...alone, status: "ready" })).toEqual([
+      "01B",
+      "01A",
+    ])
+  })
+
+  /** A task with no goal and no parent, on its fan-out step `plan`, with one subtask. */
+  const PARENT = aTask({
+    id: "01A",
+    goal_id: null,
+    status: "in_progress",
+    step: "plan",
+    wait: "subtasks",
+    subtasks: [{ step: "plan", all: 1, done: 0, failed: 0 }],
+  })
+  const SUBTASK = aTask({
+    id: "01B",
+    goal_id: null,
+    parent_id: PARENT.id,
+    parent_step: "plan",
+    status: "in_progress",
+  })
+
+  /** The `live` list and the list of every task on a screen, as the daemon lists `tasks`. */
+  async function shown(client: QueryClient, tasks: () => TaskDto[]): Promise<void> {
+    daemonFetch.mockImplementation((input: Request | string | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const live = url.searchParams.get("live") === "true"
+      const ended = (id: string) =>
+        tasks().some((task) => task.id === id && task.status !== "in_progress")
+      const listed = tasks().filter((task) => !live || !ended(task.parent_id ?? task.id))
+      return Promise.resolve(jsonResponse(aTaskPage(listed)))
+    })
+    for (const filters of [{ live: true }, {}] as const) {
+      new InfiniteQueryObserver(client, taskListQueryOptions("local", filters)).subscribe(() => {})
+    }
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0))
+    daemonFetch.mockClear()
+  }
+
+  /** The `live` param of each read of `/v1/tasks` since the lists showed. */
+  function reads(): (string | null)[] {
+    return daemonFetch.mock.calls.map(([input]) =>
+      new URL(input instanceof Request ? input.url : String(input)).searchParams.get("live"),
+    )
+  }
+
+  it("reads the live list when a tree ends", async () => {
+    const client = createQueryClient()
+    let tasks = [PARENT, SUBTASK]
+    await shown(client, () => tasks)
     expect(ids(client, { live: true })).toEqual(["01B", "01A"])
 
-    moved(client, { ...ofGoal, status: "failed" })
-    expect(ids(client, { live: true })).toEqual(["01B", "01A"])
-    moved(client, { ...alone, status: "failed" })
-    expect(ids(client, { live: true })).toEqual(["01B"])
-    moved(client, { ...alone, status: "ready" })
-    expect(ids(client, { live: true })).toEqual(["01B", "01A"])
-    moved(client, { ...alone, status: "cancelled" })
-    expect(ids(client, { live: true })).toEqual(["01B"])
-    moved(client, { ...alone, status: "ready" })
-    expect(ids(client, { live: true })).toEqual(["01B", "01A"])
+    tasks = [{ ...PARENT, status: "finished", wait: null }, SUBTASK]
+    moved(client, tasks[0] as TaskDto)
+
+    // The read gives the list with no subtask of the ended task.
+    await vi.waitFor(() => expect(ids(client, { live: true })).toEqual([]))
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(reads()).toEqual(["true"])
+    expect(ids(client)).toEqual(["01B", "01A"])
+    client.clear()
+  })
+
+  it.each(["finished", "cancelled", "failed"] as const)(
+    "marks the live lists alone for a read when a task with no parent is %s",
+    (status) => {
+      const client = new QueryClient()
+      const live = qk.tasks.list("local", { live: true })
+      client.setQueryData(live, list(PARENT, SUBTASK))
+      client.setQueryData(qk.tasks.list("local"), list(PARENT, SUBTASK))
+
+      moved(client, { ...PARENT, title: "Renamed" })
+      expect(stale(client, live)).toBe(false)
+
+      moved(client, { ...PARENT, status })
+      expect(stale(client, live)).toBe(true)
+      expect(stale(client, qk.tasks.list("local"))).toBe(false)
+    },
+  )
+
+  it("reads the live list once for an ended task, and not for each later event of it", () => {
+    const client = new QueryClient()
+    const live = qk.tasks.list("local", { live: true })
+    const ended = { ...PARENT, status: "cancelled" as const }
+    client.setQueryData(qk.tasks.detail("local", ended.id), ended)
+    client.setQueryData(live, list(aTask({ id: "01Z", goal_id: null })))
+
+    moved(client, { ...ended, title: "Renamed" })
+
+    expect(stale(client, live)).toBe(false)
+  })
+
+  it("reads the live list again when a failed task with subtasks starts again", () => {
+    const client = new QueryClient()
+    const live = qk.tasks.list("local", { live: true })
+    client.setQueryData(live, list())
+    const transition = {
+      id: "01T",
+      from_status: "failed",
+      to_status: "ready",
+      actor: "user",
+      created_at: PARENT.created_at,
+    }
+
+    dispatch(client, {
+      event: "task_updated",
+      data: { task: { ...PARENT, status: "ready", step: null, wait: null }, transition },
+    })
+
+    expect(ids(client, { live: true })).toEqual(["01A"])
+    expect(stale(client, live)).toBe(true)
+  })
+
+  it("keeps a subtask of a live tree", async () => {
+    const client = createQueryClient()
+    let tasks = [PARENT, SUBTASK]
+    await shown(client, () => tasks)
+
+    tasks = [PARENT, { ...SUBTASK, status: "finished" }]
+    moved(client, tasks[1] as TaskDto)
+
+    expect(client.isFetching()).toBe(0)
+    expect(reads()).toEqual([])
+    expect(rows(client, { live: true }).map((row) => [row.id, row.status])).toEqual([
+      ["01B", "finished"],
+      ["01A", "in_progress"],
+    ])
+    client.clear()
+  })
+
+  it("keeps a subtask of an ended task out of the live list when it moves after it", () => {
+    const client = new QueryClient()
+    const other = aTask({ id: "01Z", goal_id: null })
+    const before = list(other)
+    client.setQueryData(qk.tasks.list("local", { live: true }), before)
+    // The event of the cancel of the parent came first, and the list was read after it.
+    client.setQueryData(qk.tasks.detail("local", PARENT.id), { ...PARENT, status: "cancelled" })
+
+    moved(client, { ...SUBTASK, status: "cancelled" })
+
+    expect(pages(client, { live: true })).toBe(before)
+    expect(pages(client, { live: true })?.pages[0]?.total).toBe(1)
+  })
+
+  it("keeps a subtask of a subtask in the live list by the task with no parent", () => {
+    const client = new QueryClient()
+    const deep = aTask({ id: "01C", goal_id: null, parent_id: SUBTASK.id, parent_step: "build" })
+    client.setQueryData(qk.tasks.list("local", { live: true }), list(PARENT, SUBTASK))
+
+    moved(client, deep)
+    expect(ids(client, { live: true })).toEqual(["01C", "01B", "01A"])
+
+    // The cache then holds the ended task with no parent.
+    client.setQueryData(qk.tasks.detail("local", PARENT.id), { ...PARENT, status: "failed" })
+    client.setQueryData(qk.tasks.list("local", { live: true }), list())
+    moved(client, { ...deep, status: "failed" })
+    expect(ids(client, { live: true })).toEqual([])
+  })
+
+  it("leaves a live list as it is for a subtask whose parent the cache does not hold", () => {
+    const client = new QueryClient()
+    const orphan = aTask({ id: "01D", goal_id: null, parent_id: "gone", parent_step: "plan" })
+    const known = aTask({ id: "01E", goal_id: null, parent_id: "gone", parent_step: "plan" })
+    client.setQueryData(qk.tasks.list("local", { live: true }), list(known))
+
+    moved(client, orphan)
+    moved(client, { ...known, status: "finished" })
+
+    expect(rows(client, { live: true }).map((row) => [row.id, row.status])).toEqual([
+      ["01E", "finished"],
+    ])
+  })
+
+  it("writes a subtask into the list of its parent and of its tree, and into no list of the tasks with no parent", () => {
+    const client = new QueryClient()
+    const deep = aTask({ id: "01C", goal_id: null, parent_id: SUBTASK.id, parent_step: "build" })
+    const elsewhere = list(aTask({ id: "01Y", goal_id: null, parent_id: "other" }))
+    client.setQueryData(qk.tasks.list("local", { parent: PARENT.id }), list(SUBTASK))
+    client.setQueryData(qk.tasks.list("local", { parent: SUBTASK.id }), list())
+    client.setQueryData(qk.tasks.list("local", { parent: "other" }), elsewhere)
+    client.setQueryData(qk.tasks.list("local", { tree: PARENT.id }), list(PARENT, SUBTASK))
+    client.setQueryData(qk.tasks.list("local", { tree: "other" }), elsewhere)
+    client.setQueryData(qk.tasks.list("local", { top: true }), list(PARENT))
+
+    moved(client, deep)
+    moved(client, { ...PARENT, title: "Renamed" })
+
+    expect(ids(client, { parent: PARENT.id })).toEqual(["01B"])
+    expect(ids(client, { parent: SUBTASK.id })).toEqual(["01C"])
+    expect(pages(client, { parent: "other" })).toBe(elsewhere)
+    expect(ids(client, { tree: PARENT.id })).toEqual(["01C", "01B", "01A"])
+    expect(pages(client, { tree: "other" })).toBe(elsewhere)
+    expect(rows(client, { top: true }).map((row) => row.title)).toEqual(["Renamed"])
   })
 
   it.each(["completed", "cancelled"] as const)(

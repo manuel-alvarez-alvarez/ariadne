@@ -80,7 +80,25 @@ use ariadne_api::stream::{DomainEvent, EventStreamQuery, HeartbeatDto, LinkDto, 
 pub(super) async fn stream(
     State(state): State<AppState>,
     Query(q): Query<EventStreamQuery>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+) -> super::error::ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    if q.task.is_some() && q.tree.is_some() {
+        return Err(super::error::ApiError::bad_request(
+            super::events::TASK_AND_TREE,
+        ));
+    }
+    // The tasks of the tree as it stands, which grows with each subtask that
+    // a later `task_created` names.
+    let tree = match &q.tree {
+        Some(id) => Some(std::sync::Mutex::new(
+            state
+                .store
+                .tree_task_ids(id)
+                .await?
+                .into_iter()
+                .collect::<std::collections::HashSet<String>>(),
+        )),
+        None => None,
+    };
     let (goal, task) = (q.goal, q.task);
     // Open before the stream returns, so a post sent once the source holds
     // this stream finds it.
@@ -117,6 +135,20 @@ pub(super) async fn stream(
             move |event| {
                 // Held by the stream, so the follower is counted until it goes.
                 let _ = &client;
+                if let Some(tree) = &tree {
+                    let mut tree = tree.lock().unwrap_or_else(|held| held.into_inner());
+                    if let DomainEvent::TaskCreated(created) = &event.event
+                        && created
+                            .parent_id
+                            .as_ref()
+                            .is_some_and(|parent| tree.contains(parent))
+                    {
+                        tree.insert(created.id.clone());
+                    }
+                    if !event.task_id.as_ref().is_some_and(|id| tree.contains(id)) {
+                        return None;
+                    }
+                }
                 // Filtered out: keep waiting rather than end the stream.
                 event
                     .matches(goal.as_deref(), task.as_deref())
@@ -139,7 +171,7 @@ pub(super) async fn stream(
         Some((Ok(event), Some((open, rx))))
     });
     let merged = with_posts(events, posts, ended);
-    sse::respond_alive(hello.chain(merged), beat)
+    Ok(sse::respond_alive(hello.chain(merged), beat))
 }
 
 /// The frames of a link stream after its opening `heartbeat` (daemon-link,

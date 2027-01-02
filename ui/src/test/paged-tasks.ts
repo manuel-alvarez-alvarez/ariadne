@@ -4,7 +4,7 @@ import { aTaskPage } from "./fixtures"
 
 /**
  * `GET /v1/tasks` of a daemon with these tasks, as `stubHosts` takes an answer:
- * newest first, cut by `limit` and `cursor`, narrowed by `goal` and `live`. The
+ * newest first, cut by `limit` and `cursor`, narrowed by `goal`, `parent` and `live`. The
  * single task route answers each whole task. `most` is the most rows of one
  * page, and `ended` the goals that `live` leaves out: a test adds one as it ends.
  */
@@ -26,8 +26,14 @@ export function pagedTasks(
       const cursor = url.searchParams.get("cursor")
       const limit = Math.min(Number(url.searchParams.get("limit") ?? 50), most)
       const live = url.searchParams.get("live") === "true"
+      const parent = url.searchParams.get("parent")
       const listed = aTaskPage(
-        tasks.filter((task) => (!goal || task.goal_id === goal) && (!live || isLive(task))),
+        tasks.filter(
+          (task) =>
+            (!goal || task.goal_id === goal) &&
+            (!parent || task.parent_id === parent) &&
+            (!live || isLive(task)),
+        ),
       )
       const left = listed.tasks.filter((row) => !cursor || row.id < cursor)
       const page = left.slice(0, limit)

@@ -1245,6 +1245,15 @@ impl GitManager {
             .is_some_and(|sha| sha == local))
     }
 
+    /// Push the local `branch` to `remote` under its own name. It pushes what
+    /// the local branch holds, and no other commit.
+    pub(crate) async fn push_branch(&self, repo: &Path, remote: &str, branch: &str) -> Result<()> {
+        let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+        self.git(repo, &["push", "--end-of-options", remote, &refspec])
+            .await?;
+        Ok(())
+    }
+
     /// The tip `remote` has for `branch`, read with `git ls-remote` rather
     /// than a fetch, None where the remote carries no such branch: one
     /// deleted after the request it served merged

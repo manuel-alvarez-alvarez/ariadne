@@ -1035,3 +1035,50 @@ async fn a_running_daemon_counts_the_cost_of_ingested_usage() {
     let live = Live::spent("codex-acp", "gpt-5.5", turn, 0.5).await;
     live.counts("codex-acp:gpt-5.5", 0.5).await;
 }
+
+/// The ending of a subtask is counted with the `kind` `subtask`, and the
+/// ending of its parent with the `kind` `task` (metrics, "Kind attribute").
+#[tokio::test]
+async fn a_subtask_is_counted_with_its_kind() {
+    use crate::subtasks::{fanned, finish, on_step, subtask};
+    use crate::workflow_steps::session_at;
+
+    let h = harness().scheduler().await;
+    let (task, plan) = fanned(&h).await;
+    let item = subtask(&h, &task, &plan, "Write the store").await;
+    h.complete_step(&task, &plan, "One subtask is planned.")
+        .await;
+    eventually(TIMEOUT, "the open subtask in the gauge", || async {
+        h.metric("ariadne.tasks.active", &[("kind", "subtask")])
+            .await
+            == 1.0
+    })
+    .await;
+    finish(&h, &item).await;
+    on_step(&h, &task, "validate").await;
+    let validate = session_at(&h, &task, "validate").await;
+    h.complete_step(&task, &validate, "The work is valid.")
+        .await;
+
+    for (kind, step) in [("subtask", "build"), ("task", "validate")] {
+        let ended = [("status", "finished"), ("step", step), ("kind", kind)];
+        eventually(TIMEOUT, "the ending with its kind", || async {
+            h.metric("ariadne.tasks.ended", &ended).await == 1.0
+        })
+        .await;
+        assert_eq!(
+            h.metric("ariadne.task.lead_time_count", &ended).await,
+            1.0,
+            "{kind}"
+        );
+        assert!(
+            h.metric(
+                "ariadne.task.status_time_count",
+                &[("status", "in_progress"), ("kind", kind)]
+            )
+            .await
+                >= 1.0,
+            "{kind}"
+        );
+    }
+}

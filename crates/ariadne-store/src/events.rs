@@ -105,6 +105,8 @@ pub enum EventOrder {
 pub struct EventFilter {
     pub session_id: Option<String>,
     pub task_id: Option<String>,
+    /// The events of this task and of each subtask below it.
+    pub tree_id: Option<String>,
     /// The goal an event belongs to, through its session or through its task.
     pub goal_id: Option<String>,
     /// Only events with an id above this one.
@@ -495,6 +497,10 @@ impl Store {
         if let Some(task_id) = filter.task_id {
             sql.push_str(" AND task_id = ?");
             binds.push(task_id);
+        }
+        if let Some(tree_id) = filter.tree_id {
+            sql.push_str(crate::subtasks::IN_TREE);
+            binds.push(tree_id);
         }
         // `agent_events` holds no goal of its own: an event belongs to the
         // goal of the session that reported it, or of the task it was on.
