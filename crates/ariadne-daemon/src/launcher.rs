@@ -246,7 +246,7 @@ impl Launcher {
             return Ok(false);
         };
         let task = self.store.get_task(task_id).await?;
-        Ok(task.goal_id.is_none() && task.parent_id.is_none())
+        Ok(task.goal_id.is_none() && !self.store.is_subtask(&task).await?)
     }
 
     async fn spawn_ctx_with(
@@ -1048,6 +1048,30 @@ impl Launcher {
             .await?;
         // There is a tree to commit in now: follow what the branch does.
         self.branches.watch(task, Path::new(&repo.path));
+        Ok(worktree)
+    }
+
+    /// The worktree that has the branch of `parent` checked out, which takes
+    /// the squash of a far subtask (hosts). It is created where it is not on
+    /// disk.
+    pub(crate) async fn parent_worktree(
+        &self,
+        parent: &Task,
+        repo: &Repository,
+    ) -> Result<PathBuf> {
+        let path = Path::new(&repo.path);
+        if let Some(worktree) = self.git.worktree_on(path, &parent.branch).await? {
+            return Ok(worktree);
+        }
+        let keep = parent.worktree_path.as_deref().map(PathBuf::from);
+        let worktree = self.task_worktree(parent, repo, keep).await?;
+        if self.git.worktree_on(path, &parent.branch).await?.is_none() {
+            anyhow::bail!(
+                "the worktree {} is not on the branch {}",
+                worktree.display(),
+                parent.branch
+            );
+        }
         Ok(worktree)
     }
 

@@ -1,4 +1,5 @@
 //! Session pages for Ariadne work.
+use crate::http::FarScope;
 use crate::http::convert::session_entries;
 use anyhow::Result;
 use ariadne_api::sessions::{SessionEntryDto, SessionPageDto, SessionPageQuery};
@@ -161,12 +162,16 @@ impl Filter {
         }
     }
 
-    /// The goal and the task whose far tasks the listing reads off their
-    /// workers: none without a goal or task filter, and none for a pull
+    /// The far tasks whose sessions the listing reads off their workers: none
+    /// without a goal, task or tree filter, and none for a pull
     /// request filter, which no far session matches.
-    pub(crate) fn far_scope(&self) -> Option<(Option<&str>, Option<&str>)> {
-        (self.pull_request.is_none() && (self.goal.is_some() || self.task.is_some()))
-            .then_some((self.goal.as_deref(), self.task.as_deref()))
+    pub(crate) fn far_scope(&self) -> Option<FarScope<'_>> {
+        let narrowed = self.goal.is_some() || self.task.is_some() || self.tree.is_some();
+        (self.pull_request.is_none() && narrowed).then_some(FarScope {
+            goal: self.goal.as_deref(),
+            task: self.task.as_deref(),
+            tree: self.tree.as_deref(),
+        })
     }
 
     /// Whether a worker's row of a far task passes the filters a local row

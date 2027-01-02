@@ -10,7 +10,8 @@ use sqlx::{Sqlite, Transaction};
 
 use crate::task_parts::{IDS, ids_json};
 use crate::{
-    Change, GoalStep, NewTaskAgent, Result, Store, StoreError, Task, TaskTransition, not_found, now,
+    Change, GoalStep, NewTaskAgent, Result, SourceTaskReference, Store, StoreError, Task,
+    TaskTransition, not_found, now,
 };
 
 /// A subtask, as its create names it. The parent gives the repository, the
@@ -26,6 +27,9 @@ pub struct NewSubtask {
     pub agents: Vec<NewTaskAgent>,
     /// Other subtasks of the same parent.
     pub depends_on: Vec<String>,
+    /// Whether the daemon chooses its host when it can start (hosts,
+    /// "Placement of a subtask").
+    pub unplaced: bool,
 }
 
 /// How many subtasks a fan-out step of a task has, and how many of them ended.
@@ -43,14 +47,15 @@ pub struct SubtaskCount {
 #[derive(Debug, Clone)]
 pub struct SubtaskFailure {
     pub subtask: Task,
-    /// The transition that failed it, which is the key of its one message.
+    /// What the one message of this failure is known by: the transition that
+    /// failed the subtask, or the report that did for a far one.
     pub transition: String,
     pub reason: Option<String>,
 }
 
 /// The fan-out step `named` of `steps`, or the one that `parent` is on where
 /// the create names none. Refused where the parent is not in progress on it.
-fn fan_out_step<'a>(
+pub(crate) fn fan_out_step<'a>(
     parent: &Task,
     steps: &'a [GoalStep],
     named: Option<&str>,
@@ -101,6 +106,21 @@ impl Store {
         Ok((parent, step))
     }
 
+    /// The workflow name and the steps that a subtask of fan-out step `step`
+    /// of `parent` gets, for its draft on another host. Refused where `agents`
+    /// do not staff them.
+    pub async fn subtask_steps(
+        &self,
+        parent: &Task,
+        step: &GoalStep,
+        agents: &mut [NewTaskAgent],
+    ) -> Result<(String, Vec<GoalStep>)> {
+        let subflow = step.subflow.clone().unwrap_or_default();
+        Self::check_step_staffing(&subflow, Landing::Merge, agents, Some("a subtask"))?;
+        let workflow = self.task_workflow(&parent.id).await?.unwrap_or_default();
+        Ok((format!("{workflow}/{}", step.id), subflow))
+    }
+
     /// Create a subtask of a fan-out step of its parent, `pending`, with the
     /// subflow of that step as its own steps (goal-and-task-lifecycle,
     /// "Creation of a subtask", "Steps of a subtask"). It starts after the
@@ -113,6 +133,7 @@ impl Store {
             description,
             mut agents,
             depends_on,
+            unplaced,
         } = new;
         let title = title.trim();
         if title.is_empty() {
@@ -150,7 +171,7 @@ impl Store {
                                 created_at, updated_at, landing, parent_id, parent_step,
                                 subtask_ordinal)
              VALUES (?1, NULL, ?2, ?3, ?4, 'pending', ?5, ?6, ?6, ?7, ?8, ?9,
-                     (SELECT COALESCE(MAX(subtask_ordinal), -1) + 1 FROM tasks
+                     (SELECT COALESCE(MAX(subtask_ordinal), -1) + 1 FROM task_index
                        WHERE parent_id = ?8))",
         )
         .bind(&id)
@@ -164,6 +185,9 @@ impl Store {
         .bind(&step.id)
         .execute(&mut *tx)
         .await?;
+        if unplaced {
+            Self::mark_unplaced_in_tx(&mut tx, &id).await?;
+        }
         sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
             .bind(&id)
             .bind(&workflow)
@@ -188,12 +212,12 @@ impl Store {
 
     /// The subtasks of task `parent_id`, in the order of their creation.
     pub async fn subtasks(&self, parent_id: &str) -> Result<Vec<Task>> {
-        Ok(
-            sqlx::query_as("SELECT * FROM tasks WHERE parent_id = ? ORDER BY subtask_ordinal, id")
-                .bind(parent_id)
-                .fetch_all(self.r())
-                .await?,
+        Ok(sqlx::query_as(
+            "SELECT * FROM task_index WHERE parent_id = ? ORDER BY subtask_ordinal, id",
         )
+        .bind(parent_id)
+        .fetch_all(self.r())
+        .await?)
     }
 
     /// The task `id` and each task below it, at each depth, the task first.
@@ -209,9 +233,12 @@ impl Store {
     pub async fn top_task_id(&self, id: &str) -> Result<String> {
         let top: Option<String> = sqlx::query_scalar(
             "WITH RECURSIVE up(id, parent_id) AS (
-                 SELECT id, parent_id FROM tasks WHERE id = ?
+                 SELECT id, parent_id FROM task_index WHERE id = ?
                  UNION ALL
-                 SELECT t.id, t.parent_id FROM tasks t JOIN up ON t.id = up.parent_id)
+                 SELECT t.id, t.parent_id FROM tasks t JOIN up ON t.id = up.parent_id
+                 UNION ALL
+                 SELECT r.id, r.parent_id FROM source_task_references r
+                   JOIN up ON r.id = up.parent_id)
              SELECT id FROM up WHERE parent_id IS NULL",
         )
         .bind(id)
@@ -240,7 +267,7 @@ impl Store {
             "SELECT parent_id, parent_step AS step, COUNT(*) AS \"all\",
                     COALESCE(SUM(status IN ('finished', 'cancelled')), 0) AS done,
                     COALESCE(SUM(status = 'failed'), 0) AS failed
-               FROM tasks WHERE parent_id IN ({IDS}) GROUP BY parent_id, parent_step"
+               FROM task_index WHERE parent_id IN ({IDS}) GROUP BY parent_id, parent_step"
         )))
         .bind(ids_json(tasks.iter().map(|task| task.id.as_str())))
         .fetch_all(self.r())
@@ -314,6 +341,13 @@ impl Store {
         .bind(step)
         .execute(&mut **tx)
         .await?;
+        sqlx::query(
+            "UPDATE source_task_references SET told = NULL WHERE parent_id = ? AND parent_step = ?",
+        )
+        .bind(&task.id)
+        .bind(step)
+        .execute(&mut **tx)
+        .await?;
         sqlx::query("UPDATE tasks SET wait = ? WHERE id = ?")
             .bind(TaskWait::Subtasks.as_str())
             .bind(&task.id)
@@ -349,7 +383,7 @@ impl Store {
             return Ok(None);
         }
         let subtasks: Vec<(String, String)> = sqlx::query_as(
-            "SELECT title, status FROM tasks WHERE parent_id = ? AND parent_step = ?
+            "SELECT title, status FROM task_index WHERE parent_id = ? AND parent_step = ?
               ORDER BY subtask_ordinal, id",
         )
         .bind(task_id)
@@ -439,7 +473,7 @@ impl Store {
             return Ok(Vec::new());
         };
         let failed: Vec<Task> = sqlx::query_as(
-            "SELECT * FROM tasks WHERE parent_id = ? AND parent_step = ? AND status = 'failed'
+            "SELECT * FROM task_index WHERE parent_id = ? AND parent_step = ? AND status = 'failed'
               ORDER BY subtask_ordinal, id",
         )
         .bind(&parent.id)
@@ -448,6 +482,22 @@ impl Store {
         .await?;
         let mut untold = Vec::new();
         for subtask in failed {
+            if let Some(reference) = self.source_task_reference(&subtask.id).await? {
+                let failure = reference.failure_key();
+                if reference.told.as_deref() != Some(&failure) {
+                    let cache: serde_json::Value = serde_json::from_str(&reference.cache)
+                        .map_err(|e| StoreError::Invalid(e.to_string()))?;
+                    untold.push(SubtaskFailure {
+                        reason: reference
+                            .dependency_failure
+                            .clone()
+                            .or_else(|| cache["reason"].as_str().map(str::to_owned)),
+                        subtask,
+                        transition: failure,
+                    });
+                }
+                continue;
+            }
             let failure: Option<(String, Option<String>)> = sqlx::query_as(
                 "SELECT tr.id, tr.reason FROM task_transitions tr
                   WHERE tr.task_id = ? AND tr.to_status = 'failed'
@@ -482,6 +532,12 @@ impl Store {
         let mut claimed = Vec::new();
         let ts = now();
         for transition in transitions {
+            if let Some(far) = far_notice(transition) {
+                if self.claim_far_notice(far, transition).await? {
+                    claimed.push(transition.clone());
+                }
+                continue;
+            }
             let rows = sqlx::query(
                 "INSERT OR IGNORE INTO subtask_failure_notices (transition_id, told_at)
                  VALUES (?, ?)",
@@ -501,6 +557,10 @@ impl Store {
     /// Give back the claims of a message that did not reach its agent.
     pub async fn release_subtask_failures(&self, transitions: &[String]) -> Result<()> {
         for transition in transitions {
+            if let Some(far) = far_notice(transition) {
+                self.release_far_notice(far, transition).await?;
+                continue;
+            }
             sqlx::query("DELETE FROM subtask_failure_notices WHERE transition_id = ?")
                 .bind(transition)
                 .execute(self.w())
@@ -512,12 +572,78 @@ impl Store {
     /// Whether the failure `transition` of a subtask was told to the agent of
     /// its fan-out step.
     pub async fn subtask_failure_told(&self, transition: &str) -> Result<bool> {
+        if let Some(far) = far_notice(transition) {
+            return Ok(sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM source_task_references WHERE id = ? AND told = ?)",
+            )
+            .bind(far)
+            .bind(transition)
+            .fetch_one(self.r())
+            .await?);
+        }
         Ok(sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM subtask_failure_notices WHERE transition_id = ?)",
         )
         .bind(transition)
         .fetch_one(self.r())
         .await?)
+    }
+
+    /// Each far subtask of the step that `parent` waits on whose squash the
+    /// worktree of `parent` could not take, and that the agent of the step has
+    /// not heard of (hosts, "News of a blocked merge"). The reason is the one
+    /// of the last try.
+    pub async fn untold_blocked_landings(&self, parent: &Task) -> Result<Vec<SubtaskFailure>> {
+        let Some(step) = parent
+            .step
+            .as_deref()
+            .filter(|_| parent.waits_for_subtasks())
+        else {
+            return Ok(Vec::new());
+        };
+        let mut untold = Vec::new();
+        for reference in self.far_subtasks(&parent.id).await? {
+            let Some(reason) = reference.landing_hold.clone().filter(|r| !r.is_empty()) else {
+                continue;
+            };
+            let key = reference.notice_key("landing");
+            if reference.parent_step.as_deref() != Some(step)
+                || reference.cancel_requested != 0
+                || reference.told.as_deref() == Some(&key)
+            {
+                continue;
+            }
+            untold.push(SubtaskFailure {
+                subtask: self.get_task(&reference.id).await?,
+                transition: key,
+                reason: Some(reason),
+            });
+        }
+        Ok(untold)
+    }
+
+    /// Mark `key` as told of far subtask `id`. Answers whether this call did
+    /// it: one notice is one message.
+    async fn claim_far_notice(&self, id: &str, key: &str) -> Result<bool> {
+        Ok(sqlx::query(
+            "UPDATE source_task_references SET told = ?1 WHERE id = ?2 AND told IS NOT ?1",
+        )
+        .bind(key)
+        .bind(id)
+        .execute(self.w())
+        .await?
+        .rows_affected()
+            > 0)
+    }
+
+    /// Give back the claim of `key`, which did not reach its agent.
+    async fn release_far_notice(&self, id: &str, key: &str) -> Result<()> {
+        sqlx::query("UPDATE source_task_references SET told = NULL WHERE id = ? AND told = ?")
+            .bind(id)
+            .bind(key)
+            .execute(self.w())
+            .await?;
+        Ok(())
     }
 
     /// Record that the orchestrator of task `task_id` could not start while
@@ -584,17 +710,49 @@ impl Store {
     }
 }
 
-/// The ids of a task and of each task below it. Binds the id of the task.
+/// The far subtask that a notice key names, where the key is one of
+/// [`SourceTaskReference::notice_key`]. The key of a local failure is the id
+/// of its transition alone.
+fn far_notice(key: &str) -> Option<&str> {
+    key.split_once('/').map(|(id, _)| id)
+}
+
+impl SourceTaskReference {
+    /// The key of the notice `of` this far subtask in its present status.
+    fn notice_key(&self, of: &str) -> String {
+        format!(
+            "{}/{of}/{}",
+            self.id,
+            self.progress_id.as_deref().unwrap_or_default()
+        )
+    }
+
+    /// The key of the failure of this far subtask: the report of its worker,
+    /// or the failure that this daemon gave it for a dependency.
+    fn failure_key(&self) -> String {
+        match &self.failure_operation_id {
+            Some(operation) => format!("{}/failed/{operation}", self.id),
+            None => self.notice_key("failed"),
+        }
+    }
+}
+
 /// The filter of a list by the tree of one task: it binds the id of that
 /// task.
 pub(crate) const IN_TREE: &str = " AND task_id IN (WITH RECURSIVE tree(id) AS (
     SELECT ?
     UNION ALL
-    SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id)
+    SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id
+    UNION ALL
+    SELECT r.id FROM source_task_references r JOIN tree ON r.parent_id = tree.id)
  SELECT id FROM tree)";
 
+/// The ids of a task and of each task below it, on this daemon or far. Binds
+/// the id of the task.
 pub(crate) const TREE_IDS: &str = "WITH RECURSIVE tree(id) AS (
     SELECT ?
     UNION ALL
-    SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id)
+    SELECT t.id FROM tasks t JOIN tree ON t.parent_id = tree.id
+    UNION ALL
+    SELECT r.id FROM source_task_references r JOIN tree ON r.parent_id = tree.id)
  SELECT id FROM tree";

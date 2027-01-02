@@ -883,8 +883,12 @@ impl super::Scheduler {
                 for dependent in self.dependents_of(&task, false).await? {
                     Box::pin(self.reconcile_task(&dependent)).await?;
                 }
+                // The end of a far subtask is the business of its parent here,
+                // as the end of a local one is (hosts, "End of a fan-out step
+                // with far subtasks"). A parent on the worker is not.
+                Box::pin(self.tree_ended(&task)).await?;
             }
-            TaskStatus::Pending => {
+            TaskStatus::Pending if !Box::pin(self.waits_for_pass(&task)).await? => {
                 self.fail_blocked(&task).await?;
             }
             _ => {}

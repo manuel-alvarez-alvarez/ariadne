@@ -532,11 +532,15 @@ impl Store {
             #[sqlx(flatten)]
             usage: UsageRow,
         }
-        let rows: Vec<TreeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "WITH RECURSIVE tree(top, id) AS (
-                 SELECT id, id FROM tasks WHERE id IN ({IDS})
+        const TREES: &str = "WITH RECURSIVE tree(top, id) AS (
+                 SELECT value, value FROM json_each(?)
                  UNION ALL
-                 SELECT tree.top, t.id FROM tasks t JOIN tree ON t.parent_id = tree.id)
+                 SELECT tree.top, t.id FROM tasks t JOIN tree ON t.parent_id = tree.id
+                 UNION ALL
+                 SELECT tree.top, r.id FROM source_task_references r
+                   JOIN tree ON r.parent_id = tree.id)";
+        let mut rows: Vec<TreeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{TREES}
              SELECT tree.top AS task_id, {SUMS}
                FROM tree
                JOIN agent_sessions s ON s.task_id = tree.id AND s.task_agent_id IS NOT NULL
@@ -546,10 +550,35 @@ impl Store {
         .bind(task_ids)
         .fetch_all(self.r())
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| (row.task_id, row.usage.into()))
-            .collect())
+        // A far task has its usage in the last report of its worker. Each far
+        // task of the tree is a record of its own, so only what the task
+        // itself spent counts (hosts, "Usage of a tree with a far subtask").
+        let far: Vec<TreeRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{TREES}
+             SELECT top AS task_id, {SUMS}
+               FROM (SELECT tree.top,
+                            json_extract(r.cache, '$.usage.total.input_tokens') AS input_tokens,
+                            json_extract(r.cache, '$.usage.total.cached_input_tokens')
+                                AS cached_input_tokens,
+                            json_extract(r.cache, '$.usage.total.cache_write_input_tokens')
+                                AS cache_write_input_tokens,
+                            json_extract(r.cache, '$.usage.total.output_tokens') AS output_tokens,
+                            json_extract(r.cache, '$.usage.total.cost_usd') AS cost_usd,
+                            json_extract(r.cache, '$.usage.total.cost_estimated')
+                                AS cost_estimated
+                       FROM tree JOIN source_task_references r ON r.id = tree.id)
+           GROUP BY top"
+        )))
+        .bind(task_ids)
+        .fetch_all(self.r())
+        .await?;
+        rows.extend(far);
+        let mut spent: HashMap<String, TokenUsage> = HashMap::new();
+        for TreeRow { task_id, usage } in rows {
+            let sum = spent.entry(task_id).or_default();
+            *sum += usage.into();
+        }
+        Ok(spent)
     }
 
     pub(crate) async fn usage_of_tasks(

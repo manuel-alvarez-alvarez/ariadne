@@ -1211,7 +1211,10 @@ step creates them, and you can create one too while the task is on that step.
 step of the subflow. The parent gives the repository, the workflow and the
 branch, so `--repo`, `--workflow` and `--base` are refused. `--depends-on` names
 other subtasks of the same parent. `--parent-step` names the fan-out step, and
-the default is the step that the parent is on:
+the default is the step that the parent is on. `--host` names the host of the
+subtask, and `local` is a host too. With no `--host`, the daemon picks a free
+host when the subtask can start
+([Subtasks on other hosts](hosts.md#subtasks-on-other-hosts)):
 
 ```sh
 ariadne task create --parent <task-id> --title "Add the search index" \

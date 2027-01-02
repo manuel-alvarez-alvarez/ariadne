@@ -19,7 +19,8 @@ use axum::http::HeaderMap;
 
 use ariadne_api::tasks::{
     AgentAssignment, CreateRemoteTaskRequest, LOCAL_HOST, MoveTaskRequest, RemoteTaskMove,
-    RemoteTaskProtocol, RevokeOutcome, SourceGoalReference, TaskDto, TaskWorkflowContext,
+    RemoteTaskParent, RemoteTaskProtocol, RevokeOutcome, SourceGoalReference, TaskDto,
+    TaskWorkflowContext,
 };
 use ariadne_api::workflows::WorkflowStepDto;
 use ariadne_client::Client;
@@ -33,7 +34,7 @@ use super::AppState;
 use super::caller::{ensure_task_scope, task_ctx};
 use super::convert::{saved_steps, task_dto_of};
 use super::error::{ApiError, ApiResult, Json};
-use super::placement::{Needs, place_task};
+use super::placement::{Needs, fans_out, named_base, place_task};
 use super::tasks::{check_host, far_client, far_error, resolve_agents};
 use crate::far::{CopyRevoke, revoke_copy, takes_moves};
 
@@ -82,24 +83,6 @@ async fn run(
     {
         return Err(ApiError::forbidden("task belongs to another goal"));
     }
-    // A tree stays on one daemon: a subtask on that of its parent, and a
-    // task with a fan-out step on its own.
-    if task.is_subtask() {
-        return Err(ApiError::conflict(
-            "a subtask runs on the daemon of its parent, and cannot move",
-        ));
-    }
-    if state
-        .store
-        .task_steps(&task)
-        .await?
-        .iter()
-        .any(ariadne_store::GoalStep::fans_out)
-    {
-        return Err(ApiError::conflict(
-            "a task with a fan-out step runs on this daemon, and cannot move",
-        ));
-    }
     let reference = state.store.source_task_reference(&id).await?;
     let dto = task_dto_of(&state.store, task.clone()).await?;
     let goal = match &task.goal_id {
@@ -108,10 +91,8 @@ async fn run(
     };
     check_movable(&state, &task, &dto, reference.as_ref(), goal.as_ref()).await?;
     let assignments = assignments(&dto, reference.as_ref())?;
-    let base_branch = task
-        .base_branch
-        .as_deref()
-        .or_else(|| goal.as_ref().and_then(|goal| goal.base_branch.as_deref()));
+    let base_branch = named_base(&state.store, &task).await?;
+    let base_branch = base_branch.as_deref();
     let repo = state.store.get_repository(&task.repo_id).await?;
     let models: Vec<String> = assignments.iter().map(|a| a.model.clone()).collect();
     let needs = Needs {
@@ -120,6 +101,7 @@ async fn run(
         goal_less: goal.is_none(),
         title_source: dto.title_source.as_deref(),
         named_base: base_branch,
+        local_only: fans_out(&state.store, &task).await?,
         issue: dto.issue_url.is_some(),
     };
     // A task with no host yet is on none, so any host can take it.
@@ -132,7 +114,7 @@ async fn run(
         }
         Some(LOCAL_HOST) => LOCAL_HOST.to_string(),
         Some(host) => {
-            check_host(&state, host, &repo, &models, ctx.actor != Actor::User).await?;
+            check_host(&state, host, &repo, &assignments, ctx.actor != Actor::User).await?;
             host.to_string()
         }
         None => {
@@ -323,10 +305,8 @@ pub(super) async fn send_unplaced(state: &AppState, task: &Task, to: &str) -> Ap
         branch: task.branch.clone(),
     };
     let agents = assignments(&dto, None)?;
-    let base_branch = task
-        .base_branch
-        .as_deref()
-        .or_else(|| goal.as_ref().and_then(|goal| goal.base_branch.as_deref()));
+    let base_branch = named_base(&state.store, task).await?;
+    let base_branch = base_branch.as_deref();
     let request = remote_request(state, &dto, goal.as_ref(), base_branch, agents, &start).await?;
     send_local(state, task, to, &repo, request, &start).await?;
     Ok(())
@@ -377,10 +357,32 @@ async fn check_movable(
     reference: Option<&SourceTaskReference>,
     goal: Option<&Goal>,
 ) -> ApiResult<()> {
-    if state.store.remote_task_context(&task.id).await?.is_some() {
+    if super::tasks::sent_here(state, &task.id).await? {
         return Err(ApiError::conflict(
             "another daemon owns this task; move it from that daemon",
         ));
+    }
+    if let Some(parent) = state.store.parent_of(task).await? {
+        if let Some(far) = state.store.source_task_reference(&parent.id).await? {
+            return Err(ApiError::conflict(format!(
+                "host {} made this subtask for a task that runs there; it cannot move",
+                far.host
+            )));
+        }
+        if parent.status().is_terminal() {
+            return Err(ApiError::conflict(format!(
+                "the parent of this subtask is {}; the subtask cannot move",
+                parent.status
+            )));
+        }
+    }
+    // A tree stays on the daemon of its top task (hosts, "Other refused
+    // moves").
+    if let Some(subtask) = state.store.subtasks(&task.id).await?.first() {
+        return Err(ApiError::conflict(format!(
+            "the task has a subtask, \"{}\"; a task with a subtask cannot move",
+            subtask.title
+        )));
     }
     if reference.is_none() && task.host.is_some() {
         return Err(ApiError::conflict(
@@ -560,6 +562,15 @@ async fn remote_request(
             steps: dto.steps.clone(),
         },
     };
+    let task = state.store.get_task(&dto.id).await?;
+    let parent = match (state.store.parent_of(&task).await?, task.parent_step) {
+        (Some(parent), Some(step)) => Some(RemoteTaskParent {
+            id: parent.id,
+            title: parent.title,
+            step,
+        }),
+        _ => None,
+    };
     Ok(CreateRemoteTaskRequest {
         // The host's id of the repository replaces this in `send`.
         repo_id: dto.repo_id.clone(),
@@ -586,6 +597,8 @@ async fn remote_request(
             // `send` names the worker it reads at the endpoint.
             worker_id: None,
         }),
+        parent,
+        worker_id: None,
     })
 }
 
@@ -645,9 +658,6 @@ async fn send(
                 }
             }
         }
-    }
-    if !protocol.takes_tree() {
-        request.landing = None;
     }
     if let Some(moved) = &mut request.moved {
         moved.worker_id = Some(protocol.daemon_id.clone());
@@ -1093,6 +1103,7 @@ fn new_reference(
         moving: None,
         move_plan: None,
         move_waits: 0,
+        ..Default::default()
     }
 }
 

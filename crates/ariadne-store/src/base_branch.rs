@@ -38,7 +38,7 @@ impl Store {
                FROM task_index t
                JOIN repositories r ON r.id = t.repo_id
                LEFT JOIN goals g ON g.id = t.goal_id
-               LEFT JOIN tasks p ON p.id = t.parent_id
+               LEFT JOIN task_index p ON p.id = t.parent_id
               WHERE t.id IN ({IDS})"
         )))
         .bind(ids_json(ids.iter().copied()))

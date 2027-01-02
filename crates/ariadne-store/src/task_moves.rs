@@ -138,6 +138,19 @@ impl Store {
                 "the task has a running agent; it cannot move".into(),
             ));
         }
+        // The worker of a task with a subtask has no record of that subtask
+        // (hosts, "Other refused moves").
+        if sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM task_index WHERE parent_id = ?)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+        {
+            return Err(StoreError::Conflict(
+                "the task has subtasks; it cannot move".into(),
+            ));
+        }
         let links = Self::dependency_links_in_tx(&mut tx, id).await?;
         let starts = Self::stacked_start_links_in_tx(&mut tx, id).await?;
         let started: bool =
@@ -149,11 +162,12 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, stale, move_id, start_step, created_at, updated_at, base_branch, landing) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO source_task_references (id, goal_id, repo_id, host, worker_id, request, cache, stale, move_id, start_step, created_at, updated_at, base_branch, landing, parent_id, parent_step, subtask_ordinal) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&reference.host)
             .bind(&reference.worker_id).bind(&reference.request).bind(&reference.cache)
             .bind(&reference.move_id).bind(&reference.start_step)
-            .bind(&task.created_at).bind(now()).bind(&reference.base_branch).bind(&task.landing).execute(&mut *tx).await?;
+            .bind(&task.created_at).bind(now()).bind(&reference.base_branch).bind(&task.landing)
+            .bind(&task.parent_id).bind(&task.parent_step).bind(task.subtask_ordinal).execute(&mut *tx).await?;
         Self::forget_copy_in_tx(
             &mut tx,
             id,
@@ -292,7 +306,7 @@ impl Store {
         let reference =
             Self::marked_reference_in_tx(&mut tx, id, from_host, from_worker, &to.move_id).await?;
         let ts = now();
-        sqlx::query("UPDATE source_task_references SET host=?, worker_id=?, request=?, cache=?, stale=0, cancel_requested=0, retry_requested=0, dependency_failure=NULL, failure_operation_id=NULL, failure_revision=NULL, authorization_revision=NULL, progress_id=?, progress_at=?, updated_at=?, move_id=?, start_step=?, moving=NULL, move_plan=NULL, move_waits=0 WHERE id=?")
+        sqlx::query("UPDATE source_task_references SET host=?, worker_id=?, request=?, cache=?, stale=0, cancel_requested=0, retry_requested=0, dependency_failure=NULL, failure_operation_id=NULL, failure_revision=NULL, authorization_revision=NULL, progress_id=?, progress_at=?, updated_at=?, move_id=?, start_step=?, landing_hold=NULL, told=NULL, moving=NULL, move_plan=NULL, move_waits=0 WHERE id=?")
             .bind(&to.host).bind(&to.worker_id).bind(&to.request).bind(&to.cache)
             .bind(new_id()).bind(&ts).bind(&ts).bind(&to.move_id).bind(&to.start_step)
             .bind(id).execute(&mut *tx).await?;
@@ -334,16 +348,20 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         let goal_less = reference.goal_id.is_empty();
-        let status = if goal_less {
+        // A subtask waits for its parent, and its base is the branch of that
+        // parent (hosts, "Status after a move").
+        let subtask = reference.parent_id.is_some();
+        let status = if goal_less && !subtask {
             TaskStatus::Ready
         } else {
             TaskStatus::Pending
         };
-        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, issue_url) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, status, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, parent_id, parent_step, subtask_ordinal, issue_url) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(id).bind(&reference.goal_id).bind(&reference.repo_id).bind(&here.title)
             .bind(&here.description).bind(status.as_str()).bind(&here.branch)
             .bind(&reference.created_at).bind(now()).bind(&here.title_source).bind(&here.title_session_id)
-            .bind(reference.base_branch.as_deref().filter(|_| goal_less)).bind(&reference.landing).bind(&here.issue_url).execute(&mut *tx).await?;
+            .bind(reference.base_branch.as_deref().filter(|_| goal_less && !subtask)).bind(&reference.landing)
+            .bind(&reference.parent_id).bind(&reference.parent_step).bind(reference.subtask_ordinal).bind(&here.issue_url).execute(&mut *tx).await?;
         if goal_less {
             if let Some(workflow) = &here.workflow {
                 sqlx::query("INSERT INTO task_workflows (task_id, workflow) VALUES (?, ?)")
@@ -500,6 +518,18 @@ impl Store {
             .fetch_one(&mut **tx)
             .await?;
         movable(&status)?;
+        // The worker made the tree below it (hosts, "Other refused moves").
+        if sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM task_index WHERE parent_id = ?)",
+        )
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await?
+        {
+            return Err(StoreError::Conflict(
+                "the task has subtasks; it cannot move".into(),
+            ));
+        }
         Ok(reference)
     }
 

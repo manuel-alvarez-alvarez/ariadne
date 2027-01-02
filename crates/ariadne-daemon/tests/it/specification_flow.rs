@@ -207,7 +207,7 @@ impl Flow {
         as_session(
             "/v1/tasks",
             &by.id,
-            json!({"title": title, "parent_id": self.task.id, "agents": agents,
+            json!({"title": title, "parent_id": self.task.id, "host": "local", "agents": agents,
                    "depends_on": depends_on}),
         )
     }
@@ -366,7 +366,7 @@ async fn a_task_runs_from_its_specification_to_its_landing() {
     h.error(
         post_json(
             "/v1/tasks",
-            json!({"title": "Too early", "parent_id": f.task.id,
+            json!({"title": "Too early", "parent_id": f.task.id, "host": "local",
                    "agents": [{"step": "develop", "model": test_pin().model},
                               {"step": "review", "model": test_pin().model}]}),
         ),

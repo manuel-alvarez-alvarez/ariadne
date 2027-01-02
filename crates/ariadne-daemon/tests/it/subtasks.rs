@@ -14,6 +14,9 @@ use crate::common::{
 };
 use crate::workflow_steps::session_at;
 
+/// One agent step, `build`.
+pub(crate) const SOLO: &str = "name: solo\nsteps:\n  - id: build\n    title: Build\n";
+
 /// A fan-out step `plan` between two agent steps. Each subtask runs `build`.
 pub(crate) const FAN: &str = "name: fan
 steps:
@@ -41,7 +44,7 @@ steps:
     title: Validate
 ";
 
-async fn workflow(h: &Harness, name: &str, document: &str) {
+pub(crate) async fn workflow(h: &Harness, name: &str, document: &str) {
     let _: Value = h
         .json(
             post_json("/v1/workflows", json!({"name": name, "document": document})),
@@ -93,7 +96,8 @@ pub(crate) async fn fanned(h: &Harness) -> (Task, AgentSession) {
 }
 
 fn subtask_body(parent: &Task, title: &str) -> Value {
-    json!({"title": title, "parent_id": parent.id, "agents": staffing(&["build"])})
+    json!({"title": title, "parent_id": parent.id, "host": "local",
+           "agents": staffing(&["build"])})
 }
 
 /// A subtask of `parent` that the agent of its fan-out step creates.
@@ -461,7 +465,7 @@ async fn a_tool_call_creates_a_subtask() {
                 "/v1/tasks",
                 &plan.id,
                 json!({"title": "Write the store", "description": "The rows of a note.",
-                       "parent_id": task.id,
+                       "parent_id": task.id, "host": "local",
                        "agents": [{"step": "build", "model": "stub:test-model",
                                    "brief": "Keep the migration small."}]}),
             ),
@@ -815,70 +819,6 @@ async fn a_failed_parent_holds_its_subtasks() {
 }
 
 #[tokio::test]
-async fn a_subtask_stays_on_the_daemon_of_its_parent() {
-    let h = harness().scheduler().await;
-    let repo = h.repository(&h.git_repo("fan-repo")).await;
-    workflow(&h, "fan", FAN).await;
-    let agents = staffing(&["specify", "plan", "validate"]);
-
-    // A task with a fan-out step names no other host.
-    let refused = h
-        .error(
-            post_json(
-                "/v1/tasks",
-                json!({"title": "Add host notes", "repo_id": repo.id, "host": "worker",
-                       "workflow": "fan", "agents": agents}),
-            ),
-            StatusCode::BAD_REQUEST,
-        )
-        .await;
-    assert!(refused.error.message.contains("worker"), "{refused:?}");
-
-    // One that names none runs here: no placement takes it.
-    let made: TaskDto = h
-        .json(
-            post_json(
-                "/v1/tasks",
-                json!({"title": "Add host notes", "repo_id": repo.id,
-                       "workflow": "fan", "agents": agents}),
-            ),
-            StatusCode::CREATED,
-        )
-        .await;
-    assert_eq!(made.host, "local");
-    assert!(!made.host_pending);
-    let task = h.store.get_task(&made.id).await.unwrap();
-    let specify = session_at(&h, &task, "specify").await;
-    h.complete_step(&task, &specify, "The specification is written.")
-        .await;
-    let plan = session_at(&h, &task, "plan").await;
-
-    // A subtask names no other host, and it is on none.
-    let mut body = subtask_body(&task, "Write the store");
-    body["host"] = json!("worker");
-    let refused = h
-        .error(
-            as_session("/v1/tasks", &plan.id, body),
-            StatusCode::BAD_REQUEST,
-        )
-        .await;
-    assert!(refused.error.message.contains("worker"), "{refused:?}");
-    let first = subtask(&h, &task, &plan, "Write the store").await;
-    let read = read(&h, &first.id).await;
-    assert_eq!(read.host, "local");
-    assert!(!read.host_pending);
-
-    // Neither of them moves.
-    for id in [&task.id, &first.id] {
-        h.error(
-            post_json(&format!("/v1/tasks/{id}/move"), json!({"host": "worker"})),
-            StatusCode::CONFLICT,
-        )
-        .await;
-    }
-}
-
-#[tokio::test]
 async fn the_orchestration_skill_is_of_the_agent_of_a_fan_out_step() {
     let h = harness().scheduler().await;
     let repo = h.repository(&h.git_repo("fan-repo")).await;
@@ -961,7 +901,7 @@ async fn a_subtask_has_subtasks_of_its_own() {
             as_session(
                 "/v1/tasks",
                 &plan.id,
-                json!({"title": "The store", "parent_id": task.id,
+                json!({"title": "The store", "parent_id": task.id, "host": "local",
                        "agents": staffing(&["split", "check"])}),
             ),
             StatusCode::CREATED,

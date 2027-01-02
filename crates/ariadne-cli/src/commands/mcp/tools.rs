@@ -489,6 +489,17 @@ fn task_staffing_ack(task: &serde_json::Value) -> serde_json::Value {
     ack
 }
 
+/// The acknowledgement of `create_task`: [`task_staffing_ack`] with the host.
+/// A task that names no host gets one when it can start.
+fn created_ack(task: &serde_json::Value) -> serde_json::Value {
+    let mut ack = task_staffing_ack(task);
+    ack["host"] = match task["host_pending"].as_bool() {
+        Some(true) => serde_json::Value::Null,
+        _ => task["host"].clone(),
+    };
+    ack
+}
+
 fn pull_request_ack(task: &serde_json::Value) -> serde_json::Value {
     let mut ack = task_ack(task);
     ack["pr_url"] = task["pr_url"].clone();
@@ -610,9 +621,7 @@ impl AriadneMcp {
                     },
                 )
                 .await?;
-            let mut ack = task_staffing_ack(&task);
-            ack["host"] = task["host"].clone();
-            return json_result(ack);
+            return json_result(created_ack(&task));
         }
         let path = format!("/v1/goals/{}/tasks", self.goal()?);
         let task = self
@@ -629,13 +638,7 @@ impl AriadneMcp {
                 },
             )
             .await?;
-        let mut ack = task_staffing_ack(&task);
-        // A task that names no host gets one when it can start.
-        ack["host"] = match task["host_pending"].as_bool() {
-            Some(true) => serde_json::Value::Null,
-            _ => task["host"].clone(),
-        };
-        json_result(ack)
+        json_result(created_ack(&task))
     }
 
     #[tool(
@@ -2272,28 +2275,31 @@ mod tests {
     /// creates a subtask").
     #[tokio::test]
     async fn the_orchestrator_of_a_task_creates_a_subtask_of_it() {
-        let (endpoint, seen) = recording_daemon().await;
+        let (endpoint, seen) =
+            recording_daemon_answering(r#"{"id":"01SUB","host":"local","host_pending":true}"#)
+                .await;
         let mut mcp = server_at(
             McpSeat::Orchestrator,
             Client::resolve(Some(&endpoint), None).with_session("01SESSION"),
         );
         mcp.goal_id = None;
-        mcp.create_task(Parameters(CreateTaskReq {
-            title: "Add the index".into(),
-            description: "Objective: add the index.".into(),
-            agents: vec![AgentReq {
-                step: "develop".into(),
-                model: "stub:test-model".into(),
-                effort: None,
-                skills: None,
-                brief: None,
-            }],
-            depends_on: Some(vec!["01OTHER".into()]),
-            repo_id: None,
-            host: None,
-        }))
-        .await
-        .expect("create");
+        let result = mcp
+            .create_task(Parameters(CreateTaskReq {
+                title: "Add the index".into(),
+                description: "Objective: add the index.".into(),
+                agents: vec![AgentReq {
+                    step: "develop".into(),
+                    model: "stub:test-model".into(),
+                    effort: None,
+                    skills: None,
+                    brief: None,
+                }],
+                depends_on: Some(vec!["01OTHER".into()]),
+                repo_id: None,
+                host: None,
+            }))
+            .await
+            .expect("create");
         let seen = seen.lock().expect("lock");
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].path, "/v1/tasks");
@@ -2301,6 +2307,11 @@ mod tests {
         assert_eq!(body["parent_id"], "01TASK");
         assert_eq!(body["depends_on"], serde_json::json!(["01OTHER"]));
         assert!(body.get("workflow").is_none_or(serde_json::Value::is_null));
+        // The daemon places it at its start, so the answer names no host.
+        let ack: serde_json::Value =
+            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(ack["id"], "01SUB");
+        assert!(ack.get("host").is_none_or(serde_json::Value::is_null));
     }
 
     #[tokio::test]

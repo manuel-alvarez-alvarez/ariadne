@@ -353,6 +353,24 @@ impl Follower<'_> {
             self.write(&id, far, fresh).await.map_err(local_store)?;
             return Ok(());
         }
+        // A subtask that the host made for a far task of this daemon
+        // (daemon-link, "First frame of a subtask that the host made").
+        if let Some(parent) = &far.parent_id
+            && let Some(parent) = store
+                .source_task_reference(parent)
+                .await
+                .map_err(local_store)?
+        {
+            if parent.host == self.host && self.current() {
+                let cache = serde_json::to_value(far)?;
+                store
+                    .record_far_subtask(&parent, &parent.worker_id, &cache)
+                    .await
+                    .map_err(local_store)?;
+                self.ctx.wake(&far.id);
+            }
+            return Ok(());
+        }
         let Some(position) = position else {
             return Ok(());
         };
@@ -634,7 +652,8 @@ impl Follower<'_> {
         }
         let at = Instant::now() + self.ctx.timeouts.far_retry;
         for target in again {
-            retry.insert(target, at);
+            // Keep an earlier time: an event never puts a retry off.
+            retry.entry(target).or_insert(at);
         }
         Ok(())
     }
@@ -722,6 +741,15 @@ impl Follower<'_> {
         for (dependent, host) in dependents {
             if host == self.host {
                 self.act_on_one(&dependent, again).await?;
+            }
+        }
+        let Ok(subtasks) = self.ctx.store.far_subtask_hosts(id).await else {
+            again.push(Target::Task(id.to_string()));
+            return Ok(());
+        };
+        for (subtask, host) in subtasks {
+            if host == self.host {
+                self.act_on_one(&subtask, again).await?;
             }
         }
         Ok(())
@@ -1081,6 +1109,48 @@ impl Follower<'_> {
         }
     }
 
+    /// Whether the parent of `reference` lets it start, with its branch on the
+    /// remote (hosts, "Conditions of an authorization"). A task with no parent
+    /// has neither condition. A push that fails makes the subtask wait with the
+    /// reason, and comes again after `far_retry`.
+    pub(super) async fn parent_lets_start(
+        &self,
+        reference: &SourceTaskReference,
+    ) -> Result<bool, Unsent> {
+        let Some(parent) = &reference.parent_id else {
+            return Ok(true);
+        };
+        let store = &self.ctx.store;
+        let id = reference.id.as_str();
+        let parent = store.get_task(parent).await?;
+        if parent.status() != TaskStatus::InProgress
+            || !parent.waits_for_subtasks()
+            || parent.step != reference.parent_step
+        {
+            return Ok(false);
+        }
+        let waits = || Unsent::Unanswered("the branch of its parent is not on the remote".into());
+        let due = self.ctx.pushes.lock().unwrap().get(id).copied();
+        if due.is_some_and(|due| Instant::now() < due) {
+            return Err(waits());
+        }
+        match super::parent::push(&self.ctx.launcher, store, &parent).await {
+            Ok(()) => {
+                self.ctx.pushes.lock().unwrap().remove(id);
+                store.set_task_wait(id, None).await?;
+                Ok(true)
+            }
+            Err(reason) => {
+                let due = Instant::now() + self.ctx.timeouts.far_retry;
+                self.ctx.pushes.lock().unwrap().insert(id.to_string(), due);
+                store
+                    .set_task_wait(id, Some(&format!("Waiting: {reason}")))
+                    .await?;
+                Err(waits())
+            }
+        }
+    }
+
     async fn reference_action(&self, reference: &SourceTaskReference) -> Result<(), Unsent> {
         let store = &self.ctx.store;
         // A task that moved to another host meanwhile is that host's, and a
@@ -1103,15 +1173,21 @@ impl Follower<'_> {
         // A reservation whose create was not answered: the send is due.
         if let Some(request) = &reference.request {
             self.check_named_base(reference.base_branch.is_some())?;
-            let request: serde_json::Value =
+            let mut request: serde_json::Value =
                 serde_json::from_str(request).map_err(|e| Unsent::Refused(e.to_string()))?;
-            let far: TaskDto = self
-                .fenced(
-                    self.client
-                        .put_json(&format!("/v1/remote-tasks/{id}"), &request),
-                )
-                .await
-                .ok_or(Unsent::Left)??;
+            let path = format!("/v1/remote-tasks/{id}");
+            let mut sent = self.fenced(self.client.put_json(&path, &request)).await;
+            // The release before stored a draft with no landing. A worker that
+            // has the draft answers for it, and one that does not wants the
+            // landing (hosts, "Work under way between two releases").
+            if request["landing"].is_null()
+                && matches!(&sent, Some(Err(ClientError::Api { status, .. }))
+                    if *status == StatusCode::CONFLICT)
+            {
+                request["landing"] = reference.landing.as_str().into();
+                sent = self.fenced(self.client.put_json(&path, &request)).await;
+            }
+            let far: TaskDto = sent.ok_or(Unsent::Left)??;
             self.cache_reference(&reference, &far).await?;
             return Ok(());
         }
@@ -1184,8 +1260,11 @@ impl Follower<'_> {
                     .is_ok_and(|g| g.status() == GoalStatus::Active))
             && reference.dependency_failure.is_none()
             && !far.execution_context.as_ref().is_some_and(|c| c.authorized)
+            // The worker starts a subtask that it made.
+            && !crate::http::source_tasks::made_by_worker(&far, &reference)
             && far.status == TaskStatus::Pending
             && store.task_dependencies_merged(id).await?
+            && self.parent_lets_start(&reference).await?
         {
             let revision = far
                 .execution_context

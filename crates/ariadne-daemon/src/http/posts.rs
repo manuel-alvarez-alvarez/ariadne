@@ -17,11 +17,11 @@ use axum::http::HeaderMap;
 use ariadne_api::messages::{
     PostArrival, PostReceiptDto, PostToSessionRequest, PostWait, RemotePostRequest, SourcePostDto,
 };
-use ariadne_core::Seat;
-use ariadne_store::{AgentSession, SessionFilter, SourceTaskReference, Task};
+use ariadne_core::{Actor, Seat};
+use ariadne_store::{AgentSession, SessionFilter, SourceTaskReference, Store, StoreError, Task};
 
 use super::AppState;
-use super::caller::{call_ctx, ensure_task_scope};
+use super::caller::{call_ctx, ensure_task_scope, task_ctx};
 use super::error::{ApiError, ApiResult, Json};
 use crate::agents::prompts;
 
@@ -75,7 +75,9 @@ pub(super) async fn post_to_session(
             .map_err(|_| ApiError::bad_request(format!("task {id} is not your own task")))?,
     }
     if let Some(reference) = state.store.source_task_reference(&id).await? {
-        return to_worker(&state, sender, &reference, req.to.trim(), body).await;
+        let orchestrates =
+            task_ctx(&state.store, &headers, &id).await?.actor == Actor::Orchestrator;
+        return to_worker(&state, orchestrates, &reference, req.to.trim(), body).await;
     }
     if task.is_far() {
         return Err(ApiError::bad_request(format!(
@@ -168,7 +170,7 @@ async fn deliver(
     let orchestrator = match (&source, sender) {
         // The orchestrator of a subtask is the agent of its fan-out step, in
         // its parent. A task with no parent and no goal has none.
-        _ if task.is_subtask() => match step_orchestrator(state, task).await? {
+        _ if task.is_subtask() => match step_orchestrator(&state.store, task).await? {
             Some(agent) => live_session(
                 state,
                 SessionFilter {
@@ -182,6 +184,12 @@ async fn deliver(
             .map(|session| Orchestrator::Local(Box::new(session))),
             None => None,
         },
+        // The orchestrator of a linked subtask is the agent of the fan-out
+        // step of its parent, on the source.
+        (Some(context), Sender::Session(_)) if context.parent().is_some() => state
+            .source_posts
+            .is_open(&context.source_daemon_id)
+            .then(|| Orchestrator::Source(context.source_daemon_id.clone())),
         _ if task.goal_id.is_none() => None,
         (_, Sender::Source(_)) => None,
         (Some(context), _) => state
@@ -439,14 +447,14 @@ async fn receipt(state: &AppState, recipient: &AgentSession) -> PostReceiptDto {
 /// the local rules, and its refusal returns with its sentence.
 async fn to_worker(
     state: &AppState,
-    sender: &AgentSession,
+    orchestrates: bool,
     reference: &SourceTaskReference,
     to: &str,
     body: &str,
 ) -> ApiResult<Json<PostReceiptDto>> {
     let id = &reference.id;
     let host = &reference.host;
-    if sender.seat() != Some(Seat::Orchestrator) {
+    if !orchestrates {
         return Err(ApiError::bad_request(format!(
             "task {id} runs on host {host}, and only the orchestrator posts to it"
         )));
@@ -512,15 +520,17 @@ pub(crate) fn agent_sender(column: &str, id: &str, title: &str) -> (String, Stri
 
 /// The id of the agent of the fan-out step that subtask `task` belongs to, in
 /// its parent (goal-and-task-lifecycle, "Orchestrator of a subtask").
-async fn step_orchestrator(state: &AppState, task: &Task) -> ApiResult<Option<String>> {
+pub(crate) async fn step_orchestrator(
+    store: &Store,
+    task: &Task,
+) -> Result<Option<String>, StoreError> {
     let (Some(parent), Some(step)) = (&task.parent_id, &task.parent_step) else {
         return Ok(None);
     };
-    let parent = state.store.get_task(parent).await?;
-    let steps = state.store.task_steps(&parent).await?;
+    let parent = store.get_task(parent).await?;
+    let steps = store.task_steps(&parent).await?;
     let column = ariadne_store::agent_column(&steps, step);
-    Ok(state
-        .store
+    Ok(store
         .list_task_agents(&parent.id)
         .await?
         .into_iter()

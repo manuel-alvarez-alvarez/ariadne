@@ -182,6 +182,15 @@ pub fn staffable_column<'a>(
     }
 }
 
+/// The subtasks that the cancel of a task ended.
+#[derive(Debug, Default)]
+pub(crate) struct EndedSubtasks {
+    /// The transition of each one of this daemon.
+    here: Vec<crate::TaskTransition>,
+    /// The id of each far one, whose worker gets the cancel.
+    far: Vec<String>,
+}
+
 /// The skills that the agent of column `step` loads: the ones it is `named`,
 /// or else the ones of its column. The agent works each column that runs in
 /// its session, so it holds the skills of those columns too, after its own
@@ -859,7 +868,7 @@ impl Store {
         depends_on: &[String],
     ) -> Result<Option<TaskTransition>> {
         let task_id = task.id.as_str();
-        let authorizing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r WHERE r.id=? AND (r.authorization_revision IS NOT NULL OR r.dependency_failure IS NOT NULL OR r.cancel_requested<>0 OR NOT EXISTS(SELECT 1 FROM goals g WHERE g.id=r.goal_id AND g.status IN ('planning','active'))))").bind(task_id).fetch_one(&mut **tx).await?;
+        let authorizing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM source_task_references r WHERE r.id=? AND (r.authorization_revision IS NOT NULL OR r.dependency_failure IS NOT NULL OR r.cancel_requested<>0 OR (r.parent_id IS NULL AND NOT EXISTS(SELECT 1 FROM goals g WHERE g.id=r.goal_id AND g.status IN ('planning','active')))))").bind(task_id).fetch_one(&mut **tx).await?;
         if authorizing {
             return Err(StoreError::Conflict(
                 "dependencies cannot change after authorization or source cancellation".into(),
@@ -1045,19 +1054,28 @@ impl Store {
     /// there (hosts), by host name, with `local` for its own. A `pending` task
     /// counts only where its goal is active and every dependency finished: a
     /// far task stays `pending` until its worker takes the authorization. A
+    /// subtask counts as `pending` only where its parent lets it start, and a
+    /// task that waits for its subtasks or for an approval is not one. A
     /// task with no host yet is not one, and neither is a task that another
-    /// daemon sent here, as a worker draft or in a linked goal.
+    /// daemon sent here, as a worker draft or in a linked goal, or a subtask
+    /// that this daemon made for such a task.
     pub async fn active_tasks_by_host(&self) -> Result<HashMap<String, u64>> {
         let rows: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT COALESCE(t.host, 'local'), COUNT(*) FROM task_index t \
-             WHERE (t.status IN ('ready', 'in_progress') OR (t.status = 'pending' \
+            "WITH RECURSIVE sent(id) AS ( \
+               SELECT task_id FROM remote_task_contexts \
+               UNION ALL \
+               SELECT s.id FROM tasks s JOIN sent ON s.parent_id = sent.id) \
+             SELECT COALESCE(t.host, 'local'), COUNT(*) FROM task_index t \
+             WHERE ((t.status IN ('ready', 'in_progress') AND t.wait IS NULL) OR (t.status = 'pending' \
+               AND (t.parent_id IS NULL OR EXISTS (SELECT 1 FROM task_index p WHERE p.id = t.parent_id \
+                 AND p.status = 'in_progress' AND p.step = t.parent_step AND p.wait = 'subtasks')) \
                AND NOT EXISTS (SELECT 1 FROM goals g WHERE g.id = t.goal_id AND g.status <> 'active') \
                AND NOT EXISTS (SELECT 1 FROM task_dependencies td \
                  JOIN task_index dep ON dep.id = td.depends_on_task_id \
                  WHERE td.task_id = t.id AND dep.status <> 'finished'))) \
              AND NOT EXISTS (SELECT 1 FROM unplaced_tasks u WHERE u.task_id = t.id) \
              AND t.origin_task_id IS NULL \
-             AND NOT EXISTS (SELECT 1 FROM remote_task_contexts r WHERE r.task_id = t.id) \
+             AND t.id NOT IN (SELECT id FROM sent) \
              GROUP BY 1",
         )
         .fetch_all(self.r())
@@ -1202,43 +1220,89 @@ impl Store {
         }
         let transition =
             Self::transition_in_tx(&mut tx, &task, to, actor, reason, merge_commit).await?;
-        // A cancel takes each subtask that has not ended, down the tree, with
-        // its reason (goal-and-task-lifecycle, "Cancellation of a task with
-        // subtasks").
-        let mut taken = Vec::new();
-        if to == TaskStatus::Cancelled {
-            let mut parents = vec![task.id.clone()];
-            while let Some(parent) = parents.pop() {
-                let subtasks: Vec<Task> = sqlx::query_as(
-                    "SELECT * FROM tasks WHERE parent_id = ?
-                        AND status NOT IN ('finished', 'cancelled')
-                      ORDER BY subtask_ordinal, id",
-                )
-                .bind(&parent)
-                .fetch_all(&mut *tx)
-                .await?;
-                for subtask in subtasks {
-                    let cancelled =
-                        Self::transition_in_tx(&mut tx, &subtask, to, actor, reason, None).await?;
-                    parents.push(subtask.id.clone());
-                    taken.push(cancelled);
-                }
+        let ended = match to {
+            TaskStatus::Cancelled => {
+                Self::cancel_subtasks_in_tx(&mut tx, &task.id, actor, reason).await?
             }
-        }
+            _ => EndedSubtasks::default(),
+        };
         tx.commit().await?;
         let task = self.get_task(id).await?;
         self.publish(Change::TaskUpdated {
             task: task.clone(),
             transition: Some(transition),
         });
-        for cancelled in taken {
-            let subtask = self.get_task(&cancelled.task_id).await?;
+        self.publish_ended_subtasks(ended).await?;
+        Ok(task)
+    }
+
+    /// Cancel each subtask of task `id` that has not ended, down the tree,
+    /// with its reason (goal-and-task-lifecycle, "Cancellation of a task with
+    /// subtasks").
+    pub(crate) async fn cancel_subtasks_in_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        id: &str,
+        actor: Actor,
+        reason: Option<&str>,
+    ) -> Result<EndedSubtasks> {
+        let mut ended = EndedSubtasks::default();
+        let mut parents = vec![id.to_string()];
+        while let Some(parent) = parents.pop() {
+            // The worker of a far subtask gets the cancel when it answers
+            // (hosts, "Cancellation of a parent with far subtasks").
+            ended.far.extend(
+                sqlx::query_scalar::<_, String>(
+                    "UPDATE source_task_references SET cancel_requested = 1
+                      WHERE parent_id = ? AND cancel_requested = 0
+                        AND id IN (SELECT id FROM task_index
+                                    WHERE status NOT IN ('finished', 'cancelled'))
+                     RETURNING id",
+                )
+                .bind(&parent)
+                .fetch_all(&mut **tx)
+                .await?,
+            );
+            let subtasks: Vec<Task> = sqlx::query_as(
+                "SELECT * FROM tasks WHERE parent_id = ?
+                    AND status NOT IN ('finished', 'cancelled')
+                  ORDER BY subtask_ordinal, id",
+            )
+            .bind(&parent)
+            .fetch_all(&mut **tx)
+            .await?;
+            for subtask in subtasks {
+                let cancelled = Self::transition_in_tx(
+                    tx,
+                    &subtask,
+                    TaskStatus::Cancelled,
+                    actor,
+                    reason,
+                    None,
+                )
+                .await?;
+                parents.push(subtask.id.clone());
+                ended.here.push(cancelled);
+            }
+        }
+        Ok(ended)
+    }
+
+    /// Publish what [`Self::cancel_subtasks_in_tx`] ended, once it is
+    /// committed.
+    pub(crate) async fn publish_ended_subtasks(&self, ended: EndedSubtasks) -> Result<()> {
+        for cancelled in ended.here {
             self.publish(Change::TaskUpdated {
-                task: subtask,
+                task: self.get_task(&cancelled.task_id).await?,
                 transition: Some(cancelled),
             });
         }
-        Ok(task)
+        for id in ended.far {
+            self.publish(Change::TaskUpdated {
+                task: self.get_task(&id).await?,
+                transition: None,
+            });
+        }
+        Ok(())
     }
 
     /// Change a task status at a supplied time. Integration tests use this to

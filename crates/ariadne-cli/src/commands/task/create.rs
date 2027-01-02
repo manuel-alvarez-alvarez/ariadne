@@ -106,13 +106,17 @@ pub(super) async fn create(
     mut args: CreateArgs,
     host: Option<&str>,
 ) -> Result<TaskDto> {
-    let host = host.filter(|h| *h != "local").map(str::to_owned);
     if let Some(goal) = args.goal.take() {
         return in_goal(client, &goal, args).await;
     }
     let body = match args.parent.take() {
-        Some(parent) => subtask(client, &parent, args, host).await?,
-        None => task(client, args, host).await?,
+        // `local` is a choice too: a subtask that names no host goes to a
+        // free one.
+        Some(parent) => subtask(client, &parent, args, host.map(str::to_owned)).await?,
+        None => {
+            let host = host.filter(|h| *h != "local").map(str::to_owned);
+            task(client, args, host).await?
+        }
     };
     Ok(client.post_json("/v1/tasks", &body).await?)
 }

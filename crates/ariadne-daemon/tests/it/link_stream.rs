@@ -329,6 +329,7 @@ async fn a_link_stream_sends_only_the_frames_of_its_source() {
                     json!({
                         "repo_id": worker_repo.id,
                         "title": "Theirs",
+                        "landing": "merge",
                         "source_goal": null,
                         "source_daemon_id": "another-source",
                         "workflow": {"name": "", "steps": []},

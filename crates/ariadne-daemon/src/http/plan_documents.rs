@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::Deserialize;
 
 use ariadne_api::plan_documents::{
     ApprovePlanDocumentRequest, PlanApprovalDto, PlanDocumentDto, PlanDocumentQuery, PlanReviewDto,
@@ -38,7 +37,7 @@ use super::caller::call_ctx;
 use super::convert::plan_document_dto;
 use super::error::{ApiError, ApiResult, Json};
 use super::source_tasks::Draft;
-use super::tasks::{FarHost, PreparedTask, far_error, far_host, prepare};
+use super::tasks::{FarHost, PreparedTask, far_host, prepare};
 use super::{goals, moves, pins, placement, source_tasks};
 use crate::acp::PlanReviewStartError;
 use crate::agents::prompts;
@@ -555,7 +554,14 @@ async fn sent(state: &AppState, draft: &Draft) -> ApiResult<Option<TaskDto>> {
                 "another worker than {worker} answered for host {host}; approve the plan again"
             )))
         }
-        Err(error) if source_tasks::refused(&error) => Err(far_error(host, error)),
+        Err(error) if source_tasks::refused(&error) => {
+            if source_tasks::at_another_worker(&error) {
+                // The named worker never got the draft: no revoke is due.
+                let store = &state.store;
+                store.remove_revoked_task_copy(&copy_of(draft)).await?;
+            }
+            Err(source_tasks::draft_refusal(host, worker, error))
+        }
         Err(_) => Ok(None),
     }
 }
@@ -637,12 +643,6 @@ fn refusal<T>(result: ApiResult<T>) -> ApiResult<Result<T, String>> {
 struct Far {
     host: FarHost,
     skills: HashSet<String>,
-}
-
-/// An entry of the `GET /v1/skills` of a host, as far as the check reads it.
-#[derive(Deserialize)]
-struct NamedSkill {
-    name: String,
 }
 
 /// The check of one save. It asks each host once for each repository, and
@@ -853,6 +853,7 @@ impl Check<'_> {
             goal_less: false,
             title_source: None,
             named_base: self.named_base.as_deref(),
+            local_only: false,
             issue: false,
         };
         let verdict = placement::runnable(self.state, needs)
@@ -878,13 +879,6 @@ async fn far(
     let host = far_host(state, name, repository).await?;
     let protocol = source_tasks::worker_protocol(state, name, &host.client, false).await?;
     source_tasks::check_named_base_support(name, &protocol, named_base.is_some())?;
-    let skills: Vec<NamedSkill> = host
-        .client
-        .get_json("/v1/skills")
-        .await
-        .map_err(|error| super::tasks::far_error(name, error))?;
-    Ok(Far {
-        host,
-        skills: skills.into_iter().map(|skill| skill.name).collect(),
-    })
+    let skills = super::tasks::host_skills(name, &host.client).await?;
+    Ok(Far { host, skills })
 }

@@ -4924,6 +4924,7 @@ export interface components {
             issue_url?: string | null;
             landing?: components["schemas"]["Landing"] | null;
             moved?: components["schemas"]["RemoteTaskMove"] | null;
+            parent?: components["schemas"]["RemoteTaskParent"] | null;
             repo_id: string;
             /** @description Source identity for goal-less work. Goal work uses source_goal.daemon_id. */
             source_daemon_id?: string | null;
@@ -4932,6 +4933,13 @@ export interface components {
             /** @description The first agent session of a provisionally titled standalone task. */
             title_session_id?: string | null;
             title_source?: string | null;
+            /**
+             * @description The daemon ID of the worker that the source sends the draft of a
+             *     create to. Another worker behind the endpoint refuses it with `409`
+             *     and makes no copy. A move names its worker in `moved`. Needs
+             *     `task-tree-v1`.
+             */
+            worker_id?: string | null;
             workflow: components["schemas"]["TaskWorkflowContext"];
         };
         CreateRepositoryRequest: {
@@ -4990,7 +4998,10 @@ export interface components {
             /**
              * @description The host to run the task on: `local` for this daemon, else a `ready`
              *     host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-             *     best eligible host when the task can start.
+             *     best eligible host when the task can start. A task whose workflow has a
+             *     step with a `subflow` then runs on this daemon, and each of its
+             *     subtasks is placed. With a host, the whole tree runs on that host: a
+             *     subtask of a task on a far host names no other one.
              */
             host?: string | null;
             /**
@@ -5003,7 +5014,8 @@ export interface components {
              * @description The task that this one is a subtask of. The parent is `in_progress`
              *     on a fan-out step; the subtask runs the subflow of that step, lands
              *     by `merge` on the branch of the parent, and takes no `workflow`,
-             *     `repo_id`, `base_branch`, `issue_url` or `host` of its own. Its title is required.
+             *     `repo_id`, `base_branch` or `issue_url` of its own. Its title is
+             *     required.
              */
             parent_id?: string | null;
             /**
@@ -7034,6 +7046,13 @@ export interface components {
              *     worker behind the endpoint refuses it with `409` and makes no copy.
              */
             worker_id?: string | null;
+        };
+        /** @description The parent of a far subtask, a task of the source. */
+        RemoteTaskParent: {
+            id: string;
+            /** @description The fan-out step of the parent that the subtask belongs to. */
+            step: string;
+            title: string;
         };
         /** @description Explicit protocol negotiation, independent of application version. */
         RemoteTaskProtocol: {

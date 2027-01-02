@@ -95,7 +95,7 @@ async fn landing(file: &str, remote: bool) -> Landing {
             as_session(
                 "/v1/tasks",
                 &plan.id,
-                json!({"title": "Add the search", "parent_id": task.id,
+                json!({"title": "Add the search", "parent_id": task.id, "host": "local",
                        "agents": [{"step": "build", "model": "stub:test-model"}]}),
             ),
             StatusCode::CREATED,

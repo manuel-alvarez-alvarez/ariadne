@@ -253,7 +253,9 @@ async fn source_of(store: &Store, sources: &mut HashMap<String, Source>, id: &st
     if let Some(source) = sources.get(id) {
         return source.clone();
     }
-    let source = match store.remote_task_context(id).await {
+    // A subtask that this daemon made has the source of the task above it.
+    let top = store.top_task_id(id).await.unwrap_or_else(|_| id.into());
+    let source = match store.remote_task_context(&top).await {
         Ok(Some(context)) => Source::Daemon(context.source_daemon_id),
         _ => match store.get_task(id).await {
             Ok(task) if task.origin_task_id.is_some() => Source::Legacy,

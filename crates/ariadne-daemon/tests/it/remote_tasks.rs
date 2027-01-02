@@ -12,6 +12,7 @@ const GOAL: &str = "01arz3ndektsv4rrffq69g5fav";
 
 fn draft(repo: &str) -> Value {
     json!({"repo_id": repo, "title": "Remote work", "description": "Keep source context",
+        "landing": "merge",
         "source_goal": {"daemon_id": "source-daemon", "goal_id": GOAL, "title": "Source goal", "description": "Source instructions"},
         "workflow": {"name": "saved-workflow", "steps": [
             {"id":"develop", "title":"Develop", "description":"Build", "skills":["coding"], "ranks":[], "gate":null}]},
@@ -451,6 +452,7 @@ async fn the_remote_protocol_and_context_are_in_the_published_schema() {
     for name in [
         "TaskDto",
         "CreateRemoteTaskRequest",
+        "RemoteTaskParent",
         "AuthorizeRemoteTaskRequest",
         "RemoteTaskProtocol",
         "FailRemoteDependencyRequest",
@@ -702,6 +704,7 @@ async fn a_remote_task_without_a_workflow_finishes_or_fails_at_its_agent_call() 
         let repo = h.repository(&h.git_repo("repo")).await;
         with_forge_enabled(&h, &repo, false).await;
         let body = json!({"repo_id":repo.id,"title":"Independent work", "source_goal":null,
+            "landing":"merge",
             "source_daemon_id":"source-daemon", "workflow":{"name":"","steps":[]},
             "agents":[{"model":test_pin().model}]});
         let path = format!("/v1/remote-tasks/{TASK}");
@@ -1274,6 +1277,163 @@ async fn a_far_task_lands_as_its_draft_says() {
     let row = p.far.store.get_task(&made.id).await.unwrap();
     let steps = p.far.store.task_steps(&row).await.unwrap();
     assert!(row.keeps_request(&steps[2]));
+}
+
+/// A create that names a host checks the catalog of that host, for a task and
+/// for a subtask. A refusal makes no task (hosts, "Host check before a far
+/// task").
+#[tokio::test]
+async fn a_create_checks_the_named_host() {
+    let t = crate::far_subtasks::tree().await;
+    crate::subtasks::workflow(&t.p.local, "solo", crate::subtasks::SOLO).await;
+    let agent = |extra: Value| {
+        let mut agent = json!({"step": "build", "model": t.p.model});
+        for (key, value) in extra.as_object().unwrap() {
+            agent[key] = value.clone();
+        }
+        agent
+    };
+    let create = |agent: Value, subtask: bool| {
+        let mut body = json!({"title": "Checked", "host": "far", "agents": [agent]});
+        if subtask {
+            body["parent_id"] = json!(t.parent.id);
+        } else {
+            body["workflow"] = json!("solo");
+            body["repo_id"] = json!(t.repo.id);
+        }
+        post_json("/v1/tasks", body)
+    };
+    let cases = [
+        (json!({"skills": ["juggling"]}), vec!["juggling", "far"]),
+        (json!({"effort": "warp"}), vec!["warp", "far", &t.p.model]),
+        (json!({"model": "stub:absent"}), vec!["stub:absent", "far"]),
+    ];
+    for subtask in [false, true] {
+        for (extra, words) in &cases {
+            let refused =
+                t.p.local
+                    .error(
+                        create(agent(extra.clone()), subtask),
+                        StatusCode::BAD_REQUEST,
+                    )
+                    .await;
+            for word in words {
+                assert!(refused.error.message.contains(word), "{refused:?}");
+            }
+        }
+    }
+    let mut unknown = json!({"title": "Nowhere", "host": "crate", "parent_id": t.parent.id,
+                             "agents": [{"step": "build", "model": t.p.model}]});
+    t.p.local
+        .error(
+            post_json("/v1/tasks", unknown.clone()),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    unknown["host"] = json!("dead");
+    let down =
+        t.p.local
+            .error(post_json("/v1/tasks", unknown), StatusCode::CONFLICT)
+            .await;
+    assert!(down.error.message.contains("dead"), "{down:?}");
+    assert!(t.p.far.tasks("/v1/tasks").await.is_empty());
+    assert_eq!(t.p.local.tasks("/v1/tasks").await.len(), 1, "the parent");
+
+    // A skill that only the host has is enough, for each of the two.
+    let _: Value =
+        t.p.far
+            .json(
+                post_json(
+                    "/v1/skills",
+                    json!({"name": "juggling",
+                           "document": "---\nname: juggling\ndescription: Keeps three balls in the air.\n---\n\nThrow.\n"}),
+                ),
+                StatusCode::CREATED,
+            )
+            .await;
+    for subtask in [false, true] {
+        let juggles = agent(json!({"skills": ["juggling"]}));
+        let made: Value =
+            t.p.local
+                .json(create(juggles, subtask), StatusCode::CREATED)
+                .await;
+        let id = made["id"].as_str().unwrap();
+        let copy = crate::far_tasks::task(&t.p.far, id).await;
+        assert!(copy.agents[0].skills.contains(&"juggling".to_string()));
+    }
+}
+
+/// The draft of a create names its worker. Another one behind the endpoint
+/// refuses it, or has its copy revoked where it takes it (hosts, "Create draft
+/// at another worker", "Create draft that another worker took").
+#[tokio::test]
+async fn a_create_at_another_worker_is_refused() {
+    use crate::far_tasks::{forge_repository, pair};
+    use ariadne_core::TaskStatus;
+
+    let p = pair().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let mut protocol: Value = p.far.get("/v1/remote-tasks/protocol").await;
+    protocol["daemon_id"] = json!("worker-a");
+    *p.front.protocol_override.lock().unwrap() = Some(protocol);
+    let create = || {
+        post_json(
+            "/v1/tasks",
+            json!({"repo_id": repo.id, "title": "Standalone", "host": "far",
+                   "agents": crate::common::staffed(&p.model)}),
+        )
+    };
+
+    let refused = p.local.error(create(), StatusCode::CONFLICT).await;
+    for words in ["host far", "worker-a"] {
+        assert!(refused.error.message.contains(words), "{refused:?}");
+    }
+    assert!(p.far.tasks("/v1/tasks").await.is_empty());
+    assert!(p.local.tasks("/v1/tasks").await.is_empty());
+
+    // A worker that does not check the name takes it.
+    p.front
+        .unnamed_worker
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let refused = p.local.error(create(), StatusCode::CONFLICT).await;
+    assert!(refused.error.message.contains("worker-a"), "{refused:?}");
+    assert!(p.local.tasks("/v1/tasks").await.is_empty());
+    *p.front.protocol_override.lock().unwrap() = None;
+    crate::common::eventually(TIMEOUT, "the copy to be revoked", async || {
+        let copies = p.far.tasks("/v1/tasks").await;
+        copies.len() == 1 && copies[0].status == TaskStatus::Cancelled
+    })
+    .await;
+}
+
+/// A worker of the release before reports neither the parent nor the landing
+/// of a task: the source keeps what it has (http-api-event-stream-and-usage,
+/// "Report of a far task between two releases").
+#[tokio::test]
+async fn an_old_report_keeps_the_parent_and_the_landing() {
+    let t = crate::far_subtasks::tree().await;
+    let made = t.far_subtask("Write the index").await;
+    let store = &t.p.local.store;
+    let reference = store
+        .source_task_reference(&made.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut old: Value = serde_json::from_str(&reference.cache).unwrap();
+    for field in ["parent_id", "parent_step", "landing"] {
+        old.as_object_mut().unwrap().remove(field);
+    }
+    old["title"] = json!("Write the whole index");
+    store
+        .cache_source_task(&made.id, &reference.worker_id, &old, true)
+        .await
+        .unwrap();
+    let shown = crate::far_tasks::task(&t.p.local, &made.id).await;
+    assert_eq!(shown.title, "Write the whole index");
+    assert_eq!(shown.parent_id.as_deref(), Some(t.parent.id.as_str()));
+    assert_eq!(shown.parent_step.as_deref(), Some("plan"));
+    assert_eq!(shown.landing, Landing::Merge);
 }
 
 /// A far task carries the members of its parallel step in its draft, and the

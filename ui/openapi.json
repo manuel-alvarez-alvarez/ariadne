@@ -10491,7 +10491,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Landing",
-                "description": "How the task lands. Absent from a source of an older release: the task\nthen takes the landing of the worker's repository. Needs\n`task-tree-v1`."
+                "description": "How the task lands. A source of an older release names none, and a\nworker with `task-tree-v1` refuses a new draft of it."
               },
               {
                 "type": "null"
@@ -10503,6 +10503,17 @@
               {
                 "$ref": "#/components/schemas/RemoteTaskMove",
                 "description": "Set where the source moved the task here from another host (hosts).\nIt replaces a copy of the same task that this worker cancelled, or\nthat it never got authorization for. Needs `task-moves-v1`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RemoteTaskParent",
+                "description": "The parent on the source, for a subtask alone. The worker holds no\ntask for it. Needs `task-tree-v1`."
               },
               {
                 "type": "null"
@@ -10545,6 +10556,13 @@
               "string",
               "null"
             ]
+          },
+          "worker_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The daemon ID of the worker that the source sends the draft of a\ncreate to. Another worker behind the endpoint refuses it with `409`\nand makes no copy. A move names its worker in `moved`. Needs\n`task-tree-v1`."
           },
           "workflow": {
             "$ref": "#/components/schemas/TaskWorkflowContext"
@@ -10703,7 +10721,7 @@
               "string",
               "null"
             ],
-            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start."
+            "description": "The host to run the task on: `local` for this daemon, else a `ready`\nhost of `GET /v1/hosts`. Omitted = the daemon places the task on the\nbest eligible host when the task can start. A task whose workflow has a\nstep with a `subflow` then runs on this daemon, and each of its\nsubtasks is placed. With a host, the whole tree runs on that host: a\nsubtask of a task on a far host names no other one."
           },
           "issue_url": {
             "type": [
@@ -10718,7 +10736,7 @@
               "string",
               "null"
             ],
-            "description": "The task that this one is a subtask of. The parent is `in_progress`\non a fan-out step; the subtask runs the subflow of that step, lands\nby `merge` on the branch of the parent, and takes no `workflow`,\n`repo_id`, `base_branch`, `issue_url` or `host` of its own. Its title is required."
+            "description": "The task that this one is a subtask of. The parent is `in_progress`\non a fan-out step; the subtask runs the subflow of that step, lands\nby `merge` on the branch of the parent, and takes no `workflow`,\n`repo_id`, `base_branch` or `issue_url` of its own. Its title is\nrequired."
           },
           "parent_step": {
             "type": [
@@ -15868,6 +15886,28 @@
               "null"
             ],
             "description": "The daemon ID of the worker the source sends the draft to. Another\nworker behind the endpoint refuses it with `409` and makes no copy."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemoteTaskParent": {
+        "type": "object",
+        "description": "The parent of a far subtask, a task of the source.",
+        "required": [
+          "id",
+          "title",
+          "step"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string",
+            "description": "The fan-out step of the parent that the subtask belongs to."
+          },
+          "title": {
+            "type": "string"
           }
         },
         "additionalProperties": false

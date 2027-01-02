@@ -112,8 +112,9 @@ steps:
 
 The agent of such a step is the orchestrator of the subtasks. It works in the
 worktree of the task, as each other step agent does, and it has the task tools
-of an orchestrator. A task with such a step runs on the daemon that made it, and
-so does each subtask: a create that names another host is refused.
+of an orchestrator. A task with such a step runs on the daemon that made it,
+unless you name a host for it. Each subtask can run on another host. See
+[Subtasks on other hosts](hosts.md#subtasks-on-other-hosts).
 
 The step runs in this order:
 
@@ -130,6 +131,8 @@ The step runs in this order:
    subtask pushes the squash to that branch there first. It then fast-forwards
    the branch in the worktree of the parent. A file of the parent that blocks
    the fast-forward holds the subtask on that step, and the refusal says so.
+   For a subtask on another host, the daemon takes the squash into that worktree
+   itself.
 5. The daemon ends the step when each subtask is `finished` or `cancelled`. A
    step with no subtask ends at its pass.
 

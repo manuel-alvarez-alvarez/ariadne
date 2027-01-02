@@ -32,6 +32,7 @@ fn needs<'a>(repo: &'a ariadne_store::Repository, models: &'a [String]) -> Needs
         goal_less: false,
         title_source: None,
         named_base: None,
+        local_only: false,
         issue: false,
     }
 }
@@ -885,4 +886,106 @@ async fn a_task_with_no_named_base_still_goes_to_an_older_host() {
         .unwrap();
     let task = create_loose(&p, &repo, "Repository base").await;
     assert_eq!(placed(&p, &task).await, "far");
+}
+
+/// Each subtask that names no host gets one of its own when it can start, as
+/// each other task (hosts, "Placement of a subtask").
+#[tokio::test]
+async fn a_free_subtask_goes_to_a_free_host() {
+    let t = crate::far_subtasks::tree().await;
+    let first = t.subtask("Write the index", json!({})).await;
+    let second = t.subtask("Write the route", json!({})).await;
+    assert!(first.host_pending && second.host_pending);
+    assert!(task(&t.p.local, &first.id).await.host_pending);
+    t.pass().await;
+
+    let mut hosts = Vec::new();
+    for made in [&first, &second] {
+        hosts.push(placed(&t.p, made).await);
+    }
+    hosts.sort();
+    assert_eq!(hosts, ["far", LOCAL_HOST]);
+}
+
+/// A parent that waits runs no agent, so it takes no room on its host
+/// (hosts, "Tasks that are not active").
+#[tokio::test]
+async fn a_waiting_parent_does_not_count_on_its_host() {
+    let t = crate::far_subtasks::tree().await;
+    let active = async |host: &str| {
+        let active = t.p.local.store.active_tasks_by_host().await.unwrap();
+        active.get(host).copied().unwrap_or(0)
+    };
+    assert_eq!(active(LOCAL_HOST).await, 1, "the agent of plan works");
+    let far = t.far_subtask("Write the index").await;
+    assert_eq!(active("far").await, 0, "no pass lets the subtask start");
+    t.pass().await;
+    assert_eq!(active(LOCAL_HOST).await, 0);
+    assert_eq!(active("far").await, 1);
+    // The worker counts no task of another daemon.
+    let _ = t.on_far(&far.id, "build").await;
+    let there = t.p.far.store.active_tasks_by_host().await.unwrap();
+    assert!(there.values().all(|count| *count == 0), "{there:?}");
+
+    // A wait for the approval of the user is no work either.
+    let h = crate::common::harness().scheduler().await;
+    let steps = ["plan", "validate"];
+    let fan = crate::subtasks::APPROVED_FAN;
+    let approved = crate::subtasks::task_on(&h, "approved-fan", fan, &steps).await;
+    let plan = crate::workflow_steps::session_at(&h, &approved, "plan").await;
+    let waits = h.complete_step(&approved, &plan, "It is planned.").await;
+    assert_eq!(waits["wait"], "approval");
+    let active = h.store.active_tasks_by_host().await.unwrap();
+    assert_eq!(active.get(LOCAL_HOST).copied().unwrap_or(0), 0);
+}
+
+/// A task with a fan-out step that names no host stays on this daemon, so that
+/// each of its subtasks can go to each host (hosts, "Task with a fan-out step
+/// and no host").
+#[tokio::test]
+async fn a_task_with_a_fan_out_step_and_no_host_runs_here() {
+    use crate::subtasks::{FAN, workflow};
+
+    let (p, repo, _) = crate::far_tasks::pair_with_remote().await;
+    workflow(&p.local, "fan", FAN).await;
+    let create = |model: &str| {
+        let agents: Vec<Value> = ["specify", "plan", "validate"]
+            .iter()
+            .map(|step| json!({"step": step, "model": model}))
+            .collect();
+        post_json(
+            "/v1/tasks",
+            json!({"title": "Add the search", "repo_id": repo.id, "workflow": "fan",
+                   "agents": agents}),
+        )
+    };
+    let refused = p
+        .local
+        .error(create("stub:no-such-model"), StatusCode::CONFLICT)
+        .await;
+    for words in [
+        "host local does not list",
+        "only where its create names one",
+    ] {
+        assert!(refused.error.message.contains(words), "{refused:?}");
+    }
+
+    // A hold of this daemon makes it wait, with a far host that is free.
+    let start = Instant::now();
+    sample(&p.local, 95.0, start);
+    eventually(TIMEOUT, "the hold of local", async || {
+        host(&p.local, LOCAL_HOST).await.held
+    })
+    .await;
+    let made: TaskDto = p.local.json(create(&p.model), StatusCode::CREATED).await;
+    let reason = eventually_some(TIMEOUT, "the reason of the wait", async || {
+        task(&p.local, &made.id).await.reason
+    })
+    .await;
+    assert!(reason.contains("host local is held"), "{reason}");
+
+    let settle = p.local.timeouts.host_hold_settle;
+    sample(&p.local, 1.0, start + settle / 60);
+    sample(&p.local, 1.0, start + settle * 2);
+    assert_eq!(placed(&p, &made).await, LOCAL_HOST);
 }

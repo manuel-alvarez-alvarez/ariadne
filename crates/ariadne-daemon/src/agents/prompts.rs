@@ -726,6 +726,22 @@ pub(crate) fn subtask_failed_notice(subtask: &Task, reason: Option<&str>) -> Str
     )
 }
 
+/// What the agent of a fan-out step is told when the worktree of its task
+/// cannot take the squash of far subtask `subtask` (hosts, "News of a blocked
+/// merge"). The daemon tries the merge again, so the agent has no call to make.
+pub(crate) fn blocked_merge_notice(subtask: &Task, reason: Option<&str>) -> String {
+    format!(
+        "The subtask \"{}\" ({}) landed on another host, and this worktree cannot take its \
+         squash.\nReason: {}\n\n\
+         Commit the files that block the merge on your branch, or remove the changes to them. \
+         Ariadne then tries the merge again. The subtask stays in progress until your branch has \
+         its squash.",
+        subtask.title,
+        subtask.id,
+        fence(reason.map(str::trim).unwrap_or_default())
+    )
+}
+
 /// The briefing of the one agent of a task with no workflow: the task, where it
 /// works, and the two calls that end it. The task has no column, so the text
 /// names none. `base` is the base in effect of the task.

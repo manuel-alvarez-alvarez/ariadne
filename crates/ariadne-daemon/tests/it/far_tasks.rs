@@ -76,6 +76,10 @@ pub(crate) struct Front {
     pub(crate) conflict: Arc<Mutex<Vec<&'static str>>>,
     /// While set, an event stream ends where the host would send `link`.
     pub(crate) cut_at_link: Arc<AtomicBool>,
+    /// While set, a draft of a create reaches the far daemon without the
+    /// worker that it names, as a worker that does not check the name takes
+    /// it.
+    pub(crate) unnamed_worker: Arc<AtomicBool>,
 }
 
 /// The kind of request whose next answer is lost, and the kind to hold
@@ -128,6 +132,16 @@ fn kind(method: &axum::http::Method, path: &str) -> &'static str {
     }
 }
 
+/// The draft `request` without the worker that it names.
+async fn without_worker(request: axum::extract::Request) -> axum::extract::Request {
+    let (mut parts, body) = request.into_parts();
+    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let mut draft: Value = serde_json::from_slice(&body).unwrap();
+    draft.as_object_mut().unwrap().remove("worker_id");
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    axum::extract::Request::from_parts(parts, draft.to_string().into())
+}
+
 impl Default for Front {
     fn default() -> Self {
         Self {
@@ -150,6 +164,7 @@ impl Default for Front {
             conflict: Arc::default(),
             absent: Arc::default(),
             cut_at_link: Arc::default(),
+            unnamed_worker: Arc::default(),
         }
     }
 }
@@ -304,6 +319,12 @@ impl Front {
                     if kind == "stream" && *front.stream_cut.borrow() {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
+                    let request = match front.unnamed_worker.load(Ordering::SeqCst)
+                        && kind == "create remote task"
+                    {
+                        true => without_worker(request).await,
+                        false => request,
+                    };
                     let mut before = front.held_before.subscribe();
                     if before.borrow().contains(&kind)
                         && front.in_flight.lock().unwrap().contains(&kind)
@@ -488,6 +509,28 @@ pub(crate) async fn pair_on(scheduler: bool) -> Pair {
     pair
 }
 
+/// [`pair`] where both daemons run their scheduler, and both list the stub
+/// model. Both hold a checkout of one remote: the repository here, and the
+/// bare repository of that remote.
+pub(crate) async fn pair_with_remote() -> (Pair, RepositoryDto, PathBuf) {
+    let p = pair_concurrent(true, harness().scheduler(), "", pair_timeouts()).await;
+    p.local.state.agent_registry.seed_default_stub().await;
+    let repo = forge_repository(&p.local, "mine", "acme/widgets").await;
+    let theirs = forge_repository(&p.far, "theirs", "acme/widgets").await;
+    let origin = p.local.forge_origin("acme/widgets");
+    for path in [&repo.path, &theirs.path] {
+        sh(
+            std::path::Path::new(path),
+            &format!(
+                "git config 'url.{}.insteadOf' https://github.com/acme/widgets.git",
+                origin.display()
+            ),
+        );
+    }
+    ariadne_daemon::far::start(&p.local.state, p.local.timeouts);
+    (p, repo, origin)
+}
+
 /// [`pair`] with a far daemon that does not list `link-stream-v1`: the host
 /// gets the stream, the health checks and the dispatch of `hosts` (daemon-link,
 /// "Host without part A").
@@ -568,7 +611,10 @@ async fn pair_concurrent(
     } else {
         local_builder
     };
-    let (far, local) = tokio::join!(far_builder, local_builder);
+    let (far, mut local) = tokio::join!(far_builder, local_builder);
+    // The agents of the goal's daemon run this stub, and not the one that the
+    // harness made.
+    local.agent = stub;
 
     let front = Front::default();
     front.serve_on(&far, listener);

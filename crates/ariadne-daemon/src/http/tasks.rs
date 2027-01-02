@@ -128,7 +128,7 @@ impl FarHost {
 
 /// Refuse a far task that its host cannot run (hosts): what [`far_host`]
 /// refuses, or a model of `wanted` that [`FarHost::model`] refuses.
-pub(super) async fn check_host(
+pub(super) async fn check_host_models(
     state: &AppState,
     host: &str,
     repo: &ariadne_store::Repository,
@@ -140,6 +140,82 @@ pub(super) async fn check_host(
         far.model(asked, staffed)?;
     }
     Ok(())
+}
+
+/// Refuse a far task that its named host cannot run (hosts, "Host check before
+/// a far task"): what [`check_host_models`] refuses, an effort that the model
+/// of an agent does not have there, or a skill that an agent names and the host
+/// lacks.
+pub(super) async fn check_host(
+    state: &AppState,
+    host: &str,
+    repo: &ariadne_store::Repository,
+    agents: &[AgentAssignment],
+    staffed: bool,
+) -> ApiResult<()> {
+    let far = far_host(state, host, repo).await?;
+    for agent in agents {
+        let model = far.model(&agent.model, staffed)?;
+        let Some(effort) = named_effort(agent.effort.as_deref()) else {
+            continue;
+        };
+        let efforts: Vec<String> = model.efforts.iter().map(|e| e.id.clone()).collect();
+        if let Some(why) = ariadne_core::models::effort_error(Some(&efforts), effort) {
+            return Err(ApiError::bad_request(format!(
+                "host {host} cannot run the model {} with the effort {effort}: {why}",
+                agent.model
+            )));
+        }
+    }
+    let named: Vec<String> = agents
+        .iter()
+        .flat_map(|agent| agent.skills.iter().cloned())
+        .collect();
+    check_host_skills(host, &far.client, &named).await
+}
+
+/// The effort that an assignment names: none where it leaves the choice to
+/// the agent.
+fn named_effort(effort: Option<&str>) -> Option<&str> {
+    effort.filter(|effort| !["", "default"].contains(effort))
+}
+
+/// An entry of the `GET /v1/skills` of a host, as far as a check reads it.
+#[derive(Deserialize)]
+struct NamedSkill {
+    name: String,
+}
+
+/// The names of the skills that the catalog of `host` has.
+pub(super) async fn host_skills(
+    host: &str,
+    client: &ariadne_client::Client,
+) -> ApiResult<HashSet<String>> {
+    let skills: Vec<NamedSkill> = client
+        .get_json("/v1/skills")
+        .await
+        .map_err(|error| far_error(host, error))?;
+    Ok(skills.into_iter().map(|skill| skill.name).collect())
+}
+
+/// Refuse the first of `skills` that the catalog of `host` does not have
+/// (hosts, "Skill that the far host lacks"). The local catalog does not decide.
+pub(super) async fn check_host_skills(
+    host: &str,
+    client: &ariadne_client::Client,
+    skills: &[String],
+) -> ApiResult<()> {
+    if skills.is_empty() {
+        return Ok(());
+    }
+    let catalog = host_skills(host, client).await?;
+    match skills.iter().find(|skill| !catalog.contains(*skill)) {
+        Some(skill) => Err(ApiError::bad_request(format!(
+            "host {host} has no skill called {skill}; add it there, or name a skill of \
+             `GET /v1/skills` on that host"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// The agents of a far task, pinned as the request names them. The host's
@@ -156,10 +232,7 @@ fn far_agents(assignments: &[AgentAssignment]) -> ApiResult<Vec<NewTaskAgent>> {
                 skills: assignment.skills.clone(),
                 pin: ariadne_store::AgentPin {
                     model: model.to_string(),
-                    effort: assignment
-                        .effort
-                        .clone()
-                        .filter(|effort| !["", "default"].contains(&effort.as_str())),
+                    effort: named_effort(assignment.effort.as_deref()).map(str::to_string),
                 },
                 brief: assignment.brief.clone(),
             })
@@ -174,6 +247,7 @@ struct UnplacedNeeds<'a> {
     goal_less: bool,
     title_source: Option<&'a str>,
     named_base: Option<&'a str>,
+    local_only: bool,
     issue: bool,
 }
 
@@ -198,6 +272,7 @@ async fn unplaced_agents(
         goal_less: needs.goal_less,
         title_source: needs.title_source,
         named_base: needs.named_base,
+        local_only: needs.local_only,
         issue: needs.issue,
     };
     match placement::runnable(state, needs).await? {
@@ -394,7 +469,7 @@ pub(super) async fn prepare(
         Some(ariadne_api::tasks::LOCAL_HOST) => None,
         Some(host) => {
             let repo = state.store.get_repository(&repo_id).await?;
-            check_host(state, host, &repo, &models_of(&req.agents), !manual).await?;
+            check_host(state, host, &repo, &req.agents, !manual).await?;
             Some(host.to_string())
         }
         None => None,
@@ -407,6 +482,7 @@ pub(super) async fn prepare(
                 goal_less: false,
                 title_source: None,
                 named_base: goal.base_branch.as_deref(),
+                local_only: false,
                 issue: false,
             };
             unplaced_agents(state, &req.agents, needs, manual).await?
@@ -427,12 +503,12 @@ pub(super) async fn prepare(
         };
         let draft = super::source_tasks::draft(
             state,
-            Some(goal),
-            super::source_tasks::Named {
+            super::source_tasks::Work {
+                goal: Some(goal),
                 base_branch: goal.base_branch.as_deref(),
-                issue_url: None,
+                workflow: Some(workflow),
+                ..Default::default()
             },
-            workflow,
             &repo_id,
             host,
             req,
@@ -567,15 +643,22 @@ pub(super) async fn list(
         }
         false => HashSet::new(),
     };
+    // A remote subtask has its parent on its source, and no parent in its row.
+    let remote_parents = match q.top || q.parent.is_some() {
+        true => state.store.remote_parents().await?,
+        false => Default::default(),
+    };
+    let parent_of = |task: &Task| {
+        let here = task.parent_id.as_ref();
+        here.or_else(|| remote_parents.get(&task.id)).cloned()
+    };
     tasks.retain(|task| {
         q.goal
             .as_ref()
             .is_none_or(|goal| task.goal_id.as_ref() == Some(goal))
             && (!q.no_goal || task.goal_id.is_none())
-            && (!q.top || task.parent_id.is_none())
-            && q.parent
-                .as_ref()
-                .is_none_or(|parent| task.parent_id.as_ref() == Some(parent))
+            && (!q.top || parent_of(task).is_none())
+            && (q.parent.is_none() || parent_of(task) == q.parent)
             && tree.as_ref().is_none_or(|tree| tree.contains(&task.id))
             && q.status.is_none_or(|status| task.status() == status)
             && live_goals.as_ref().is_none_or(|live| match &task.goal_id {
@@ -736,12 +819,14 @@ pub(super) async fn update(
                 Some(_) => None,
                 None => current.title_source.as_deref(),
             };
-            let goal = state.store.task_goal(&current).await?;
+            let base = placement::named_base(&state.store, &current).await?;
+            let fans_out = placement::fans_out(&state.store, &current).await?;
             let needs = UnplacedNeeds {
                 repo_id: &current.repo_id,
                 goal_less,
                 title_source: titled,
-                named_base: goal.base_branch.as_deref(),
+                named_base: base.as_deref(),
+                local_only: fans_out,
                 issue: current.issue_url.is_some(),
             };
             Some(unplaced_agents(&state, a, needs, manual).await?)
@@ -752,14 +837,7 @@ pub(super) async fn update(
     if let (Some(host), Some(far_id)) = (&current.host, &current.far_task_id) {
         if let Some(assignments) = &req.agents {
             let repo = state.store.get_repository(&current.repo_id).await?;
-            check_host(
-                &state,
-                host,
-                &repo,
-                &models_of(assignments),
-                ctx.actor != Actor::User,
-            )
-            .await?;
+            check_host(&state, host, &repo, assignments, ctx.actor != Actor::User).await?;
         }
         let client = far_client(&state, host)?;
         let mut remote = req.clone();
@@ -1108,16 +1186,49 @@ pub(super) async fn delete(
         return Err(ApiError::forbidden("only the user may delete a task"));
     }
     let task = state.store.get_task(&id).await?;
-    if state.store.remote_task_context(&id).await?.is_some() {
+    if sent_here(&state, &id).await? {
         return Err(ApiError::conflict(
             "another daemon owns this task; delete it there",
         ));
     }
     state.store.check_task_deletable(&task).await?;
+    delete_far_subtasks(&state, &id).await?;
     if let (Some(host), Some(far_id)) = (&task.host, &task.far_task_id) {
         delete_far(&state, host, &format!("/v1/tasks/{far_id}")).await?;
     }
     delete_here(&state, &id).await
+}
+
+/// Whether another daemon sent task `id` here, or the task above it that this
+/// daemon made it for (hosts, "Subtasks of a far task").
+pub(super) async fn sent_here(state: &AppState, id: &str) -> ApiResult<bool> {
+    let top = state.store.top_task_id(id).await?;
+    Ok(state.store.remote_task_context(&top).await?.is_some())
+}
+
+/// Delete the copy of each far subtask below task `id` on its worker (hosts,
+/// "Deletion of a parent with far subtasks"). Each worker is asked who it is
+/// before the first copy goes, so a host that is away changes nothing. A far
+/// subtask that its worker made goes with its parent there.
+async fn delete_far_subtasks(state: &AppState, id: &str) -> ApiResult<()> {
+    let mut copies = Vec::new();
+    for subtask in state.store.tree_task_ids(id).await? {
+        let Some(reference) = state.store.source_task_reference(&subtask).await? else {
+            continue;
+        };
+        let of_far_parent = match &reference.parent_id {
+            Some(parent) => state.store.source_task_reference(parent).await?.is_some(),
+            None => false,
+        };
+        if !of_far_parent {
+            super::source_tasks::check_owner_answers(state, &reference).await?;
+            copies.push(reference);
+        }
+    }
+    for copy in copies {
+        delete_far(state, &copy.host, &format!("/v1/remote-tasks/{}", copy.id)).await?;
+    }
+    Ok(())
 }
 
 /// Take down what still runs for task `id`, then delete its record. The rows
@@ -1246,19 +1357,15 @@ async fn run_create_standalone(
         None => state.store.get_repository(&repo_id).await?.default_workflow,
     };
     check_staffing_shape(&req.agents, true)?;
-    // A task with a fan-out step keeps its subtasks on its own daemon, so it
-    // runs on this one and no placement takes it.
+    // A task with a fan-out step that names no host stays here, so that each
+    // of its subtasks can go to each host (hosts, "Task with a fan-out step
+    // and no host").
     let fans_out = state.store.workflow_fans_out(&workflow).await?;
     let host = match req.host.as_deref() {
         None | Some(ariadne_api::tasks::LOCAL_HOST) => None,
-        Some(host) if fans_out => {
-            return Err(ApiError::bad_request(format!(
-                "a task with a fan-out step runs on this daemon; leave out the host {host}"
-            )));
-        }
         Some(host) => {
             let repo = state.store.get_repository(&repo_id).await?;
-            check_host(&state, host, &repo, &models_of(&req.agents), false).await?;
+            check_host(&state, host, &repo, &req.agents, false).await?;
             Some(host.to_string())
         }
     };
@@ -1287,12 +1394,12 @@ async fn run_create_standalone(
         };
         let draft = super::source_tasks::draft(
             &state,
-            None,
-            super::source_tasks::Named {
+            super::source_tasks::Work {
                 base_branch: req.base_branch.as_deref(),
+                workflow: Some(workflow),
                 issue_url: req.issue_url,
+                ..Default::default()
             },
-            workflow,
             &repo_id,
             host,
             request,
@@ -1311,7 +1418,7 @@ async fn run_create_standalone(
         }
         return made;
     }
-    let unplaced = req.host.is_none() && !fans_out;
+    let unplaced = req.host.is_none();
     let agents = match unplaced {
         true => {
             let needs = UnplacedNeeds {
@@ -1319,6 +1426,7 @@ async fn run_create_standalone(
                 goal_less: true,
                 title_source,
                 named_base: req.base_branch.as_deref(),
+                local_only: fans_out,
                 issue: req.issue_url.is_some(),
             };
             unplaced_agents(&state, &req.agents, needs, true).await?
@@ -1384,14 +1492,31 @@ async fn create_subtask(
             "a subtask takes no `{field}`: its parent gives it"
         )));
     }
-    // A subtask stays on the daemon of its parent.
-    if let Some(host) = req
+    // The worker of a far parent makes its subtasks (hosts, "Create of a
+    // subtask of a far task at the source").
+    if let Some(parent) = state.store.source_task_reference(&parent_id).await? {
+        if ctx.session.is_some() {
+            return Err(ApiError::forbidden(format!(
+                "task {parent_id} runs on host {}; its agent there creates its subtasks",
+                parent.host
+            )));
+        }
+        return super::source_tasks::create_far_subtask(state, &parent, req).await;
+    }
+    let far_host = req
         .host
         .as_deref()
-        .filter(|host| *host != ariadne_api::tasks::LOCAL_HOST)
+        .filter(|host| *host != ariadne_api::tasks::LOCAL_HOST);
+    // A task of another daemon keeps its tree here (hosts, "Named host under
+    // a far task").
+    let in_far_tree = sent_here(state, &parent_id).await?;
+    if let Some(host) = far_host
+        && in_far_tree
     {
         return Err(ApiError::bad_request(format!(
-            "a subtask runs on the daemon of its parent; leave out the host {host}"
+            "task {parent_id} runs here, on the host {}, and its subtasks run on the same \
+             host; leave out the host {host}",
+            ariadne_api::tasks::LOCAL_HOST
         )));
     }
     let (parent, step) = state
@@ -1410,7 +1535,61 @@ async fn create_subtask(
         )));
     }
     let manual = ctx.actor == Actor::User;
-    let agents = resolve_agents(state, &req.agents, manual).await?;
+    let base = placement::subtask_base(&parent);
+    if let Some(host) = far_host {
+        let repo = state.store.get_repository(&parent.repo_id).await?;
+        check_host(state, host, &repo, &req.agents, !manual).await?;
+        let mut staffed = far_agents(&req.agents)?;
+        let (name, steps) = state
+            .store
+            .subtask_steps(&parent, &step, &mut staffed)
+            .await?;
+        let steps = steps
+            .into_iter()
+            .map(super::convert::step_dto)
+            .collect::<Result<Vec<_>, _>>()?;
+        let work = super::source_tasks::Work {
+            parent: Some(ariadne_api::tasks::RemoteTaskParent {
+                id: parent.id.clone(),
+                title: parent.title.clone(),
+                step: step.id,
+            }),
+            base_branch: base.as_deref(),
+            workflow: Some(ariadne_api::tasks::TaskWorkflowContext { name, steps }),
+            ..Default::default()
+        };
+        let request = CreateTaskRequest {
+            title: title.trim().to_string(),
+            description: req.description,
+            repo_id: None,
+            agents: req.agents,
+            depends_on: req.depends_on,
+            host: None,
+            origin_task_id: None,
+        };
+        let draft = super::source_tasks::draft(state, work, &parent.repo_id, host, request).await?;
+        return super::source_tasks::create_draft(state, draft).await;
+    }
+    let unplaced = req.host.is_none() && !in_far_tree;
+    let agents = match unplaced {
+        true => {
+            let fans_out = step
+                .subflow
+                .iter()
+                .flatten()
+                .any(ariadne_store::GoalStep::fans_out);
+            let needs = UnplacedNeeds {
+                repo_id: &parent.repo_id,
+                goal_less: true,
+                title_source: None,
+                named_base: base.as_deref(),
+                local_only: fans_out,
+                issue: false,
+            };
+            unplaced_agents(state, &req.agents, needs, manual).await?
+        }
+        false => resolve_agents(state, &req.agents, manual).await?,
+    };
     let task = state
         .store
         .create_subtask(ariadne_store::NewSubtask {
@@ -1420,6 +1599,7 @@ async fn create_subtask(
             description: req.description,
             agents,
             depends_on: req.depends_on,
+            unplaced,
         })
         .await?;
     let dto = task_dto_of(&state.store, task).await?;

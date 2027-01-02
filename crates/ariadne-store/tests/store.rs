@@ -8281,6 +8281,7 @@ fn reference(
         moving: None,
         move_plan: None,
         move_waits: 0,
+        ..Default::default()
     }
 }
 

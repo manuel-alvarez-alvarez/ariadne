@@ -40,7 +40,7 @@ impl Store {
         // The deletion takes the subtasks, so none of them can be under way
         // (goal-and-task-lifecycle, "Deletion of a task with subtasks").
         let open: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT t.title FROM tasks t WHERE t.id IN ({TREE_IDS}) AND t.id <> ?
+            "SELECT t.title FROM task_index t WHERE t.id IN ({TREE_IDS}) AND t.id <> ?
                 AND t.status IN ('pending', 'ready', 'in_progress')
               ORDER BY t.id",
         )))
@@ -68,7 +68,7 @@ impl Store {
         // The subtasks go with the task, the deepest first: a subtask names
         // its parent.
         let mut tree: Vec<(String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT t.id, t.parent_id FROM tasks t WHERE t.id IN ({TREE_IDS}) AND t.id <> ?
+            "SELECT t.id, t.parent_id FROM task_index t WHERE t.id IN ({TREE_IDS}) AND t.id <> ?
               ORDER BY t.id DESC",
         )))
         .bind(id)
@@ -94,9 +94,9 @@ impl Store {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        let moving: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM source_task_references WHERE id = ? AND moving IS NOT NULL)",
-        )
+        let moving: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT EXISTS(SELECT 1 FROM source_task_references WHERE id IN ({TREE_IDS}) AND moving IS NOT NULL)",
+        )))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -108,10 +108,14 @@ impl Store {
         // A subtask is created after its parent, so the newest id is the
         // deepest of its branch of the tree.
         for (subtask, _) in &tree {
-            sqlx::query("DELETE FROM tasks WHERE id = ?")
+            for table in ["source_task_references", "tasks"] {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "DELETE FROM {table} WHERE id = ?"
+                )))
                 .bind(subtask)
                 .execute(&mut *tx)
                 .await?;
+            }
         }
         for table in ["source_task_references", "tasks"] {
             sqlx::query(sqlx::AssertSqlSafe(format!(

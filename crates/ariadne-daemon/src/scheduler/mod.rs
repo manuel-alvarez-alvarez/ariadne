@@ -343,7 +343,7 @@ impl Scheduler {
             SchedEvent::GoalChanged(id) => self.reconcile(Target::Goal(&id)).await,
             SchedEvent::PullRequestChanged(id) => self.reconcile_pull_request(&id).await,
             SchedEvent::FullReconcile => self.reconcile_all().await,
-            SchedEvent::FullReconcileAt(now) => self.reconcile_all_at(now).await,
+            SchedEvent::FullReconcileAt(now) => Box::pin(self.reconcile_all_at(now)).await,
             SchedEvent::AgentStopped => self.agent_stopped().await,
             SchedEvent::StartSettleForTest(settle) => self.starts.set_settle(settle),
             SchedEvent::GoalDoneRepeatDueForTest => self.goal_done_repeat = Duration::ZERO,
@@ -487,9 +487,11 @@ impl Scheduler {
             }
             self.spawn_retry_at.remove(id);
         }
+        // On the heap: each caller up to the loop of the scheduler holds this
+        // future inline, and a debug build copies it in each of their frames.
         let failed = match target {
-            Target::Goal(id) => self.reconcile_goal(id).await.err(),
-            Target::Task(id) => self.reconcile_task(id).await.err(),
+            Target::Goal(id) => Box::pin(self.reconcile_goal(id)).await.err(),
+            Target::Task(id) => Box::pin(self.reconcile_task(id)).await.err(),
         };
         let Some(e) = failed else {
             if let Target::Task(id) = target {
@@ -546,7 +548,7 @@ impl Scheduler {
     }
 
     async fn reconcile_all(&mut self) {
-        self.reconcile_all_at(Instant::now()).await;
+        Box::pin(self.reconcile_all_at(Instant::now())).await;
     }
 
     /// Run every periodic pass, using `now` for pull-request retry waits.

@@ -357,6 +357,16 @@ pub(crate) async fn task_dtos_of(
                 if dto.base_branch.is_empty() {
                     dto.base_branch = base_branch;
                 }
+                // Each subtask of the tree has its own record here (hosts,
+                // "Usage of far subtasks").
+                if let Some(usage) = parts.tree_usage.get(&id) {
+                    dto.tree_usage = (*usage).into();
+                }
+                // What this daemon waits for comes before the wait that the
+                // worker last said.
+                if let Some(wait) = wait {
+                    dto.reason = Some(wait);
+                }
                 return Ok(dto);
             }
             let staffing = parts.staffing.get(&id).cloned().unwrap_or_default();
@@ -430,6 +440,12 @@ fn add_execution_context(
     remote: store::RemoteTaskContext,
     daemon_id: &str,
 ) -> Result<(), StoreError> {
+    // The parent is a task of the source, and this daemon has no record of it
+    // (goal-and-task-lifecycle, "Source parent on a worker").
+    if let Some(parent) = remote.parent() {
+        dto.parent_id = Some(parent.id);
+        dto.parent_step = Some(parent.step);
+    }
     let request: ariadne_api::tasks::CreateRemoteTaskRequest =
         serde_json::from_str(&remote.request).map_err(|e| StoreError::Invalid(e.to_string()))?;
     dto.workflow = (!remote.workflow.is_empty()).then(|| remote.workflow.clone());
@@ -665,8 +681,12 @@ pub(super) fn saved_steps(
         .enumerate()
         .map(|(ordinal, step)| {
             let members = step.members.as_deref().unwrap_or_default();
-            let runs = step.subflow.is_none()
-                && (step.form == StepForm::Parallel) == (members.len() > 1)
+            let subflow = match &step.subflow {
+                Some(entries) => Some(subflow_steps(goal_id, &step.id, entries)?),
+                None => None,
+            };
+            let runs = (step.form == StepForm::Parallel) == (members.len() > 1)
+                && (subflow.is_none() || members.is_empty())
                 && matches!(
                     &step.gates[..],
                     [] | [_]
@@ -689,7 +709,7 @@ pub(super) fn saved_steps(
                 ranks: serde_json::to_string(&step.ranks).expect("ranks serialize"),
                 session: step.session.clone(),
                 gates: serde_json::to_string(&step.gates).expect("gates serialize"),
-                subflow: None,
+                subflow,
                 members: members
                     .iter()
                     .enumerate()
@@ -698,6 +718,33 @@ pub(super) fn saved_steps(
             })
         })
         .collect()
+}
+
+/// The subflow of fan-out step `step`, which the source saved with each
+/// inclusion replaced.
+fn subflow_steps(
+    goal_id: &str,
+    step: &str,
+    entries: &[WorkflowEntryDto],
+) -> Result<Vec<store::GoalStep>, StoreError> {
+    let steps: Vec<WorkflowStepDto> = entries
+        .iter()
+        .map(|entry| match entry {
+            WorkflowEntryDto::Step(step) => Ok((**step).clone()),
+            WorkflowEntryDto::Include(include) => Err(StoreError::Invalid(format!(
+                "the subflow of the step {step} names the workflow {}; a saved subflow holds \
+                 steps alone",
+                include.workflow
+            ))),
+        })
+        .collect::<Result<_, _>>()?;
+    let mut seen = std::collections::HashSet::new();
+    if steps.is_empty() || !steps.iter().all(|s| !s.id.is_empty() && seen.insert(&s.id)) {
+        return Err(StoreError::Invalid(format!(
+            "the subflow of the step {step} needs steps with unique nonempty ids"
+        )));
+    }
+    saved_steps(goal_id, &steps)
 }
 
 /// A member of a parallel step that another daemon sends, as the store keeps

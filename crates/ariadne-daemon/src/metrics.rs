@@ -309,11 +309,12 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
                 .map(|t| t.created_at.clone())
         })
         .unwrap_or_else(|| task.created_at.clone());
+    let kind = kind_of(store.is_subtask(task).await.unwrap_or(task.is_subtask()));
     seconds("ariadne.task.status_time").record(
         between(&entered, &transition.created_at),
         &[
             kv("status", transition.from_status.clone()),
-            kv("kind", kind_of(task)),
+            kv("kind", kind),
         ],
     );
     if !matches!(
@@ -367,7 +368,7 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
             kv("workflow", workflow.clone()),
             kv("repo", repo.clone()),
             kv("model", model.unwrap_or_else(|| NONE.into())),
-            kv("kind", kind_of(task)),
+            kv("kind", kind),
         ],
     );
     seconds("ariadne.task.lead_time").record(
@@ -377,15 +378,16 @@ pub async fn record_task_transition(store: &Store, task: &Task, transition: &Tas
             kv("step", step),
             kv("workflow", workflow),
             kv("repo", repo),
-            kv("kind", kind_of(task)),
+            kv("kind", kind),
         ],
     );
 }
 
 /// The attribute `kind` of a task metric: `subtask` for a task with a
-/// parent, and `task` for each other task (metrics, "Kind attribute").
-fn kind_of(task: &Task) -> &'static str {
-    match task.is_subtask() {
+/// parent, and `task` for each other task (metrics, "Kind attribute"). The
+/// parent can be a task of the source of this worker.
+fn kind_of(subtask: bool) -> &'static str {
+    match subtask {
         true => "subtask",
         false => "task",
     }
@@ -679,19 +681,24 @@ fn tally(keys: impl IntoIterator<Item = Vec<KeyValue>>) -> Vec<Observed> {
 
 async fn read_live(store: &Store, gauge: Live) -> ariadne_store::Result<Vec<Observed>> {
     Ok(match gauge {
-        Live::Tasks => tally(
-            store
-                .list_tasks(TaskFilter::default())
-                .await?
-                .iter()
-                .filter(|t| {
-                    !matches!(
-                        t.status(),
-                        TaskStatus::Finished | TaskStatus::Cancelled | TaskStatus::Failed
-                    )
-                })
-                .map(|t| vec![kv("status", t.status.clone()), kv("kind", kind_of(t))]),
-        ),
+        Live::Tasks => {
+            let remote = store.remote_parents().await?;
+            let tasks = store.list_tasks(TaskFilter::default()).await?;
+            tally(
+                tasks
+                    .iter()
+                    .filter(|t| {
+                        !matches!(
+                            t.status(),
+                            TaskStatus::Finished | TaskStatus::Cancelled | TaskStatus::Failed
+                        )
+                    })
+                    .map(|t| {
+                        let subtask = t.is_subtask() || remote.contains_key(&t.id);
+                        vec![kv("status", t.status.clone()), kv("kind", kind_of(subtask))]
+                    }),
+            )
+        }
         Live::Goals => tally(
             store
                 .list_goals(&[])

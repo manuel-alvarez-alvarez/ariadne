@@ -27,8 +27,12 @@ pub(crate) async fn items(store: &Store) -> Result<Vec<AttentionItemDto>> {
         .iter()
         .zip(task_dtos_of(store, waiting.clone()).await?)
     {
-        // A task that runs here for another daemon: its source raises it.
-        if task.execution_context.is_some() && task.host == ariadne_api::tasks::LOCAL_HOST {
+        // A task that runs here for another daemon, or a subtask of one: its
+        // source raises it.
+        let top = store.top_task_id(&task.id).await?;
+        if task.host == ariadne_api::tasks::LOCAL_HOST
+            && store.remote_task_context(&top).await?.is_some()
+        {
             continue;
         }
         let steps = store.task_steps(row).await?;

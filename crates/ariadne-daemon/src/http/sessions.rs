@@ -8,7 +8,7 @@ use ariadne_api::sessions::{
 };
 
 use super::AppState;
-use super::caller::call_ctx;
+use super::caller::{call_ctx, task_ctx};
 use super::convert::session_dto_of;
 use super::error::{ApiError, ApiResult, Json};
 use crate::acp_sessions::{Filter, QueryError};
@@ -29,7 +29,7 @@ pub(super) async fn list(
         QueryError::InvalidFilter(_) => ApiError::bad_request(error.to_string()),
     })?;
     let (far, unreachable_hosts) = match filter.far_scope() {
-        Some((goal, task)) => super::source_sessions::list(&state, goal, task).await?,
+        Some(scope) => super::source_sessions::list(&state, scope).await?,
         None => Default::default(),
     };
     let mut page = crate::acp_sessions::page(&state.store, &state.launcher.live, &filter, far)
@@ -152,24 +152,12 @@ pub(super) async fn switch(
     if let Some(rest) = id.strip_prefix("far~")
         && let Some((task_id, session_id)) = rest.split_once('~')
     {
-        let ctx = call_ctx(&state.store, &headers).await?;
+        let ctx = task_ctx(&state.store, &headers, task_id).await?;
         let task = state.store.get_task(task_id).await?;
-        if state.store.source_task_reference(task_id).await?.is_some() {
-            if ctx
-                .session
-                .as_ref()
-                .is_some_and(|s| s.goal_id != task.goal_id)
-            {
-                return Err(ApiError::forbidden(
-                    "session belongs to another source goal",
-                ));
-            }
-            if state
-                .store
-                .get_goal(task.goal_id.as_deref().unwrap_or_default())
-                .await?
-                .status()
-                == ariadne_core::GoalStatus::Cancelled
+        if let Some(reference) = state.store.source_task_reference(task_id).await? {
+            super::source_tasks::check_scope(&ctx, &reference)?;
+            if let Some(goal) = &task.goal_id
+                && state.store.get_goal(goal).await?.status() == ariadne_core::GoalStatus::Cancelled
             {
                 return Err(ApiError::conflict("the source goal is cancelled"));
             }
@@ -203,8 +191,7 @@ pub(super) async fn switch(
             .await
             .map_err(|error| super::tasks::far_error(host, error))?;
         if let Some(reference) = state.store.source_task_reference(task_id).await?
-            && far.execution_context.as_ref().map(|c| &c.execution_owner)
-                != Some(&reference.worker_id)
+            && !super::source_tasks::runs_on_its_worker(&far, &reference)
         {
             return Err(ApiError::conflict(
                 "host names a different worker; restore the original worker",

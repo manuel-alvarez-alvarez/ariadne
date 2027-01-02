@@ -1382,3 +1382,47 @@ async fn a_tree_counts_each_subtask_once() {
         .expect("the row of the parent");
     assert_eq!(row["tree_usage"]["input_tokens"], 123);
 }
+
+/// The usage that the worker of a far subtask reports counts once in the tree
+/// of its parent (hosts, "Usage of far subtasks").
+#[tokio::test]
+async fn a_far_subtask_counts_once_in_its_tree() {
+    let t = crate::far_subtasks::tree().await;
+    let made = t.far_subtask("Write the index").await;
+    t.pass().await;
+    let (_, build) = t.on_far(&made.id, "build").await;
+    for (h, session, input_tokens) in [(&t.p.local, &t.plan, 100), (&t.p.far, &build, 20)] {
+        h.store
+            .upsert_session_usage(
+                &session.id,
+                "/transcript.jsonl",
+                ariadne_core::TokenUsage {
+                    input_tokens,
+                    output_tokens: 1,
+                    ..ariadne_core::TokenUsage::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    // The next report of the worker has the usage.
+    let copy = t.p.far.store.get_task(&made.id).await.unwrap();
+    t.p.far
+        .complete_step(&copy, &build, "The index is built.")
+        .await;
+    eventually(TIMEOUT, "the usage of the far subtask here", async || {
+        let far: TaskDto = t.p.local.get(&format!("/v1/tasks/{}", made.id)).await;
+        far.tree_usage.input_tokens == 20
+    })
+    .await;
+    let parent: TaskDto = t.p.local.get(&format!("/v1/tasks/{}", t.parent.id)).await;
+    assert_eq!(parent.usage.total.input_tokens, 100);
+    assert_eq!(parent.tree_usage.input_tokens, 120);
+    let rows: Value =
+        t.p.local
+            .get(&format!("/v1/tasks?tree={}", t.parent.id))
+            .await;
+    let rows = rows["tasks"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["id"] == t.parent.id.as_str());
+    assert_eq!(row.unwrap()["tree_usage"]["input_tokens"], 120);
+}

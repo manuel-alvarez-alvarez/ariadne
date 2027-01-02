@@ -59,6 +59,17 @@ impl Store {
         .await?)
     }
 
+    /// The far subtasks of task `task_id`, and the host of each (daemon-link,
+    /// "Dispatch of an event of a parent").
+    pub async fn far_subtask_hosts(&self, task_id: &str) -> Result<Vec<(String, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT id, host FROM source_task_references WHERE parent_id = ? ORDER BY id",
+        )
+        .bind(task_id)
+        .fetch_all(self.r())
+        .await?)
+    }
+
     /// The far tasks that went to `host`, whatever their goal and status,
     /// oldest first: what the goal's daemon reads again on the host's next
     /// `ready`.

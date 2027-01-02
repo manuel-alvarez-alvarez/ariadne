@@ -938,6 +938,7 @@ async fn an_unacknowledged_create_moves_with_its_branch() {
                 moving: None,
                 move_plan: None,
                 move_waits: 0,
+                ..Default::default()
             },
             &[],
         )
@@ -1749,4 +1750,108 @@ async fn a_moved_branch_never_pushed_restarts_from_the_named_base() {
     let tree = std::path::Path::new(agent.worktree_path.as_deref().unwrap());
     assert_eq!(sh(tree, "git rev-parse HEAD"), expected);
     assert_eq!(sh(&checkout, "git branch --list next"), "");
+}
+
+/// A tree stays where its top task is: a task with a subtask does not move
+/// (hosts, "Other refused moves").
+#[tokio::test]
+async fn a_task_with_a_subtask_does_not_move() {
+    let t = crate::far_subtasks::tree().await;
+    let made = t.subtask("Write the index", json!({"host": "local"})).await;
+    t.pass().await;
+    let local = &t.p.local;
+    let subtask = local.store.get_task(&made.id).await.unwrap();
+    let _ = crate::workflow_steps::session_at(local, &subtask, "build").await;
+    local
+        .store
+        .transition_task(
+            &t.parent.id,
+            TaskStatus::Failed,
+            Actor::Agent,
+            Some("The plan is wrong."),
+            None,
+        )
+        .await
+        .unwrap();
+    let why = refused(local, &t.parent.id, Some("far"), StatusCode::CONFLICT).await;
+    assert!(why.contains("subtask"), "{why}");
+    assert_eq!(task(local, &t.parent.id).await.host, LOCAL_HOST);
+    assert!(t.p.far.tasks("/v1/tasks").await.is_empty());
+}
+
+/// A subtask moves as each other task: it keeps its parent, and the branch of
+/// that parent is on the remote before it starts on the new host. Only its own
+/// orchestrator moves it (hosts, "Branch of the parent before a move", "Tasks
+/// that an orchestrator moves").
+#[tokio::test]
+async fn a_failed_subtask_moves_to_a_far_host_and_back() {
+    use crate::common::as_session;
+
+    let t = crate::far_subtasks::tree().await;
+    let local = &t.p.local;
+    let made = t.subtask("Write the index", json!({"host": "local"})).await;
+    t.pass().await;
+    let subtask = local.store.get_task(&made.id).await.unwrap();
+    let build = crate::workflow_steps::session_at(local, &subtask, "build").await;
+    local
+        .store
+        .transition_task(
+            &made.id,
+            TaskStatus::Failed,
+            Actor::Agent,
+            Some("No."),
+            None,
+        )
+        .await
+        .unwrap();
+    eventually(TIMEOUT, "the agent of the subtask to end", async || {
+        let agents = task(local, &made.id).await.agents;
+        agents.iter().all(|agent| agent.session_id.is_none())
+    })
+    .await;
+
+    // An agent of another task moves nothing.
+    let path = format!("/v1/tasks/{}/move", made.id);
+    let (status, _) = local
+        .send(as_session(&path, &build.id, json!({"host": "far"})))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = local
+        .send(as_session(
+            &format!("/v1/tasks/{}/move", t.parent.id),
+            &t.plan.id,
+            json!({"host": "far"}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let there: TaskDto = local
+        .json(
+            as_session(&path, &t.plan.id, json!({"host": "far"})),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(there.host, "far");
+    assert_eq!(there.status, TaskStatus::Pending);
+    assert_eq!(there.parent_id.as_deref(), Some(t.parent.id.as_str()));
+    let (_, session) = t.on_far(&made.id, "build").await;
+    assert_eq!(task(&t.p.far, &made.id).await.base_branch, t.parent.branch);
+
+    // It fails there, and comes home with the same parent and base.
+    let copy = t.p.far.store.get_task(&made.id).await.unwrap();
+    t.p.far.fail_step(&copy, &session, "No.").await;
+    eventually(TIMEOUT, "the failure here", async || {
+        let now = task(local, &made.id).await;
+        now.status == TaskStatus::Failed
+            && now.agents.iter().all(|agent| agent.session_id.is_none())
+    })
+    .await;
+    let home = moved(local, &made.id, Some("local")).await;
+    assert_eq!(home.host, LOCAL_HOST);
+    assert_eq!(home.parent_id.as_deref(), Some(t.parent.id.as_str()));
+    assert_eq!(home.base_branch, t.parent.branch);
+    eventually(TIMEOUT, "the subtask to run here", async || {
+        task(local, &made.id).await.status == TaskStatus::InProgress
+    })
+    .await;
 }

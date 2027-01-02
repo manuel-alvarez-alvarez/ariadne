@@ -780,6 +780,10 @@ pub struct TaskExecutionContext {
     pub move_id: String,
 }
 
+/// The error code of a worker that a draft does not name: it makes no copy of
+/// the task (hosts, "Create draft at another worker").
+pub const ANOTHER_WORKER: &str = "another_worker";
+
 /// Repeatable creation of a blocked worker draft. Use PATCH /v1/tasks/{id} to edit it.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -788,9 +792,8 @@ pub struct CreateRemoteTaskRequest {
     /// The named base to fetch on the worker. None uses its repository base.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_branch: Option<String>,
-    /// How the task lands. Absent from a source of an older release: the task
-    /// then takes the landing of the worker's repository. Needs
-    /// `task-tree-v1`.
+    /// How the task lands. A source of an older release names none, and a
+    /// worker with `task-tree-v1` refuses a new draft of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landing: Option<Landing>,
     pub title: String,
@@ -816,6 +819,26 @@ pub struct CreateRemoteTaskRequest {
     /// that it never got authorization for. Needs `task-moves-v1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved: Option<RemoteTaskMove>,
+    /// The parent on the source, for a subtask alone. The worker holds no
+    /// task for it. Needs `task-tree-v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<RemoteTaskParent>,
+    /// The daemon ID of the worker that the source sends the draft of a
+    /// create to. Another worker behind the endpoint refuses it with `409`
+    /// and makes no copy. A move names its worker in `moved`. Needs
+    /// `task-tree-v1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
+}
+
+/// The parent of a far subtask, a task of the source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteTaskParent {
+    pub id: String,
+    pub title: String,
+    /// The fan-out step of the parent that the subtask belongs to.
+    pub step: String,
 }
 
 /// How a moved task starts on its new host.
@@ -989,7 +1012,8 @@ pub struct CreateStandaloneTaskRequest {
     /// The task that this one is a subtask of. The parent is `in_progress`
     /// on a fan-out step; the subtask runs the subflow of that step, lands
     /// by `merge` on the branch of the parent, and takes no `workflow`,
-    /// `repo_id`, `base_branch`, `issue_url` or `host` of its own. Its title is required.
+    /// `repo_id`, `base_branch` or `issue_url` of its own. Its title is
+    /// required.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     /// The fan-out step of the parent that the subtask belongs to. Omitted
@@ -1014,7 +1038,10 @@ pub struct CreateStandaloneTaskRequest {
     pub agents: Vec<AgentAssignment>,
     /// The host to run the task on: `local` for this daemon, else a `ready`
     /// host of `GET /v1/hosts`. Omitted = the daemon places the task on the
-    /// best eligible host when the task can start.
+    /// best eligible host when the task can start. A task whose workflow has a
+    /// step with a `subflow` then runs on this daemon, and each of its
+    /// subtasks is placed. With a host, the whole tree runs on that host: a
+    /// subtask of a task on a far host names no other one.
     pub host: Option<String>,
     /// The branch the task starts from and lands on, one that the checkout
     /// has. Omitted or null = the base branch of the repository, as it is at

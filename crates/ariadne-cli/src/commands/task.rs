@@ -117,7 +117,8 @@ pub(crate) enum TaskCommand {
     /// `--title`, and staffs the steps of the subflow. The parent gives the
     /// repository, the workflow and the branch, so `--repo`, `--workflow` and
     /// `--base` are refused. `--depends-on` names other subtasks of the same
-    /// parent.
+    /// parent. `--host` names the host that it runs on. Left out, the daemon
+    /// picks a free host when the subtask can start.
     ///
     /// With the id of a goal that exists, the task is one of that goal, and
     /// each step needs its `--agent`.

@@ -83,7 +83,7 @@ The daemon ranks the eligible hosts in this order:
 
 1. Fewer active tasks per core is better. An active task is a task of this
    daemon that runs on the host or is free to start there. A task that waits
-   for its dependencies is not active.
+   for its dependencies, for its subtasks or for your approval is not active.
 2. A host with pressure `ok` comes before a host with pressure `warn`.
 3. A lower CPU use is better.
 4. The host name decides a tie.
@@ -109,6 +109,74 @@ host. A move to a host, `local` too, names the host of such a task.
 
 One task is not placed: the task that runs a far task of another daemon, which
 names an `origin_task_id`. It stays on the daemon that gets it.
+
+## Subtasks on other hosts
+
+A task with a [step that has subtasks](workflows.md#a-step-with-subtasks) runs
+on this daemon when it names no host. Its subtasks go to the free hosts, one by
+one, as each other task does. The daemon picks the host of a subtask when the
+subtask can start: its parent passed the step, and its dependencies are done.
+
+The agent of the step can name a host for one subtask. The daemon then checks
+that host at once: its state, its checkout, and the skills, the models and the
+efforts of the agents. A refusal makes no subtask. The subtask waits on that
+host until it can start.
+
+### The branch of the parent
+
+A subtask starts from the branch of its parent. The daemon pushes that branch to
+the remote before the subtask starts on another host. It does this also when the
+forge integration is off, so the repository needs a remote that the host reads.
+
+When the push fails:
+
+- A subtask that names a host waits. Its reason gives the failure, and the
+  daemon tries the push again.
+- A subtask that names no host runs on this daemon.
+
+When the subtask lands, its host pushes one squash to the branch of the parent
+on the remote. The daemon fetches the branch and merges it in the worktree of
+the parent. Only then is the subtask `finished`, and only then do the subtasks
+that depend on it start.
+
+A file in the worktree of the parent can block that merge. The subtask then
+stays `in_progress` with that reason. The agent of the step gets one message
+that names the file, and the daemon tries the merge again. Commit or move the
+file to free it.
+
+### A whole tree on one host
+
+To put a task and all its subtasks on one host, name the host when you create
+the task:
+
+```sh
+ariadne --host <host> task create --repo <repo> --workflow <workflow> \
+    --title "Add the search" --agent plan=claude-acp:<model-id>
+```
+
+That host makes, starts and lands each subtask itself, and sends none to another
+host. This machine shows each subtask, and you can cancel, retry or open it from
+here. A subtask that you create for such a task here goes to that host too.
+
+A task that has a subtask does not move to another host. A subtask moves as each
+other task does.
+
+### Work between two releases
+
+A host needs an Ariadne with the capability `task-tree-v1` to take a new task,
+with or without a subtask. Update this machine and each host to the same
+release.
+
+- A host of the release before gets no new task and no moved task. The refusal
+  names `task-tree-v1` and asks for the update. A task that names no host goes to
+  another host or to `local`. Update the host with
+  `ariadne host update <host> --request <file>`. The request file says what to
+  update. See [Update an SSH worker](cli.md#update-an-ssh-worker).
+- The work that such a host has goes on to its end, and this machine reads its
+  reports.
+- A host of this release refuses a new task from a machine of the release
+  before. The refusal says to update that machine. The work that the host has
+  from it goes on.
 
 ## Moving a task to another host
 
@@ -182,24 +250,8 @@ The host makes and pushes no base branch. The remote must hold the base before
 the task starts there. If the forge integration was off at the create, push the
 branch yourself. Else the start fails on the host and names the branch.
 
-An older Ariadne on a host cannot take a task with a named base. Upgrade it:
-
-```sh
-ariadne host update <host> --request <file>
-```
-
-The request file says what to update. See
-[Update an SSH worker](cli.md#update-an-ssh-worker).
-
-Until then:
-
-- The daemon places such a task on another host or on `local`. Its reason for
-  the old host names `named-base-v1`.
-- A create or a move that names the old host answers `409` and asks for the
-  upgrade.
-- The check of a plan document reports the old host as a problem.
-
-Work with no named base still goes to an older host.
+An older Ariadne on a host cannot take a task with a named base, or any other
+new task. See [Work between two releases](#work-between-two-releases).
 
 ## The agents of a host
 

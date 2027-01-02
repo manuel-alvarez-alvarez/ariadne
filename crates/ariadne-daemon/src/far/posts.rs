@@ -14,7 +14,7 @@ use tracing::warn;
 
 use super::Follower;
 use crate::agents::prompts;
-use crate::http::agent_sender;
+use crate::http::{agent_sender, step_orchestrator};
 
 impl Follower<'_> {
     pub(super) async fn on_post(&self, post: SourcePostDto) -> Result<(), ClientError> {
@@ -66,16 +66,37 @@ impl Follower<'_> {
         let title = serde_json::from_str::<TaskDto>(&reference.cache)
             .map(|task| task.title)
             .unwrap_or_default();
+        // The orchestrator of a subtask is the agent of the fan-out step of its
+        // parent, and that of a goal task is the one of its goal.
+        let (filter, agent) = match &reference.parent_id {
+            Some(parent) => {
+                let task = store.get_task(&reference.id).await.map_err(unreadable)?;
+                let agent = step_orchestrator(store, &task).await.map_err(unreadable)?;
+                let filter = SessionFilter {
+                    task_id: Some(parent.clone()),
+                    live_only: true,
+                    ..Default::default()
+                };
+                (filter, agent)
+            }
+            None => {
+                let filter = SessionFilter {
+                    goal_id: Some(reference.goal_id.clone()),
+                    live_only: true,
+                    ..Default::default()
+                };
+                (filter, None)
+            }
+        };
         let orchestrator = store
-            .list_sessions(SessionFilter {
-                goal_id: Some(reference.goal_id.clone()),
-                live_only: true,
-                ..Default::default()
-            })
+            .list_sessions(filter)
             .await
             .map_err(unreadable)?
             .into_iter()
-            .find(|s| s.seat() == Some(Seat::Orchestrator));
+            .find(|s| match &reference.parent_id {
+                Some(_) => agent.is_some() && s.task_agent_id == agent,
+                None => s.seat() == Some(Seat::Orchestrator),
+            });
         let Some(orchestrator) = orchestrator else {
             warn!(host = self.host, task = %reference.id, "the orchestrator has no live session for a post");
             self.tell_dropped(

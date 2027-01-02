@@ -21,6 +21,7 @@
 //! due.
 
 mod link;
+pub(crate) mod parent;
 mod posts;
 
 use std::collections::{HashMap, HashSet};
@@ -52,13 +53,13 @@ use crate::timeouts::Timeouts;
 /// The far task workers of this daemon. Cheap to clone: every clone is the
 /// same.
 #[derive(Clone)]
-pub struct FarTasks(Arc<Mutex<Option<JoinHandle<()>>>>);
+pub struct FarTasks(Arc<Mutex<Vec<JoinHandle<()>>>>);
 
 impl FarTasks {
     /// Stop every worker: the daemon is stopping.
     pub async fn shutdown(&self) {
-        let task = self.0.lock().unwrap().take();
-        if let Some(task) = task {
+        let tasks = std::mem::take(&mut *self.0.lock().unwrap());
+        for task in tasks {
             task.abort();
             let _ = task.await;
         }
@@ -71,6 +72,7 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
     // Subscribed here, not in the task: a change made after `start` returns
     // is on the receiver, however late the task runs.
     let events = state.events.subscribe();
+    let landings = state.events.subscribe();
     let ctx = Ctx {
         hosts: state.hosts.clone(),
         cursors: Arc::default(),
@@ -83,11 +85,13 @@ pub fn start(state: &AppState, timeouts: Timeouts) -> FarTasks {
         sched: state.sched_tx.clone(),
         launcher: state.launcher.clone(),
         timeouts,
+        pushes: Arc::default(),
     };
     let hosts = state.hosts.clone();
-    FarTasks(Arc::new(Mutex::new(Some(tokio::spawn(supervise(
-        ctx, hosts, events,
-    ))))))
+    FarTasks(Arc::new(Mutex::new(vec![
+        tokio::spawn(parent::take_landings(ctx.clone(), landings)),
+        tokio::spawn(supervise(ctx, hosts, events)),
+    ])))
 }
 
 /// A host name and the id of a task: of the source, or of the host.
@@ -178,6 +182,10 @@ struct Ctx {
     /// (posts-to-a-session).
     launcher: Arc<crate::launcher::Launcher>,
     timeouts: Timeouts,
+    /// When the branch of a parent is pushed again, by the id of the far
+    /// subtask that waits for it: git can word one failure in many ways, so an
+    /// event of the wait must not start the next push.
+    pushes: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 impl Ctx {
@@ -306,6 +314,16 @@ async fn route_task(ctx: &Ctx, workers: &HashMap<String, Worker>, id: &str, host
             Ok(dependents) => to.extend(dependents.into_iter().map(|(_, host)| host)),
             Err(error) => {
                 warn!(task = id, %error, "cannot read the tasks that depend on a task");
+                workers.values().for_each(|worker| worker.kick(Kick::All));
+                return;
+            }
+        }
+        // The pass of the fan-out step starts the far subtasks of the task
+        // (daemon-link, "Dispatch of an event of a parent").
+        match ctx.store.far_subtask_hosts(id).await {
+            Ok(subtasks) => to.extend(subtasks.into_iter().map(|(_, host)| host)),
+            Err(error) => {
+                warn!(task = id, %error, "cannot read the far subtasks of a task");
                 workers.values().for_each(|worker| worker.kick(Kick::All));
                 return;
             }
@@ -1371,6 +1389,7 @@ impl Follower<'_> {
             .fenced(self.client.get_json("/v1/remote-tasks/protocol"))
             .await
             .ok_or(Unsent::Left)??;
+        let mut unpushed = false;
         for reference in references {
             // A task that moved to another host meanwhile is that host's,
             // and a move under way decides first.
@@ -1508,8 +1527,19 @@ impl Follower<'_> {
                         .is_ok_and(|g| g.status() == GoalStatus::Active))
                 && current_reference.dependency_failure.is_none()
                 && !far.execution_context.as_ref().is_some_and(|c| c.authorized)
+                // The worker starts a subtask that it made.
+                && !crate::http::source_tasks::made_by_worker(&far, &reference)
                 && far.status == TaskStatus::Pending
                 && store.task_dependencies_merged(&reference.id).await?
+                && match self.parent_lets_start(&current_reference).await {
+                    Ok(lets_start) => lets_start,
+                    // The push goes again at the next pass.
+                    Err(Unsent::Unanswered(_)) => {
+                        unpushed = true;
+                        false
+                    }
+                    Err(error) => return Err(error),
+                }
             {
                 let revision = far
                     .execution_context
@@ -1540,6 +1570,11 @@ impl Follower<'_> {
             if !reference.goal_id.is_empty() && goal.is_err() && far.status.is_terminal() {
                 store.remove_source_task_reference(&reference.id).await?;
             }
+        }
+        if unpushed {
+            return Err(Unsent::Unanswered(
+                "the branch of a parent is not on the remote".into(),
+            ));
         }
         waits()
     }

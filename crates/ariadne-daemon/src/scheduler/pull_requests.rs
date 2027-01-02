@@ -115,7 +115,7 @@ impl super::Scheduler {
 
     /// One request reconciled, with nowhere to hand an error but the log.
     async fn reconcile_pull_request_at(&mut self, id: &str, tick_now: Option<Instant>) {
-        if let Err(e) = self.pull_request_pass(id, tick_now).await {
+        if let Err(e) = Box::pin(self.pull_request_pass(id, tick_now)).await {
             warn!(pull_request = %id, error = %format!("{e:#}"), "pull request reconciliation failed");
         }
     }

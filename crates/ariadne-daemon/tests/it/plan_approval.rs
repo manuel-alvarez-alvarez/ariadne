@@ -562,6 +562,16 @@ async fn a_draft_that_another_worker_took_is_revoked_there() {
     protocol["daemon_id"] = json!("worker-a");
     *p.front.protocol_override.lock().unwrap() = Some(protocol);
 
+    // A worker of this release checks the name, and makes no copy.
+    let why = refused(&p.local, &goal.id, 1).await;
+    assert!(why.contains("another worker than worker-a"), "{why}");
+    assert!(why.contains("host far"), "{why}");
+    assert!(on_far(&p).await.is_empty());
+
+    // One that does not check it takes the draft.
+    p.front
+        .unnamed_worker
+        .store(true, std::sync::atomic::Ordering::SeqCst);
     let why = refused(&p.local, &goal.id, 1).await;
 
     assert!(why.contains("another worker than worker-a"), "{why}");

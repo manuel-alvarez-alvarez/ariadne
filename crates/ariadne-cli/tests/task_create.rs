@@ -591,13 +591,21 @@ async fn a_subtask_names_its_parent() {
     named.extend(line);
     named.extend(["--parent-step", "plan", "--depends-on", SIBLING]);
     let (code, _, stderr) = ariadne(&endpoint, &named).await;
-    server.abort();
     assert_eq!(code, Some(0), "{stderr}");
     let sent = body(&seen, "POST /v1/tasks");
     assert_eq!(sent["parent_id"], PARENT);
     assert_eq!(sent["parent_step"], "plan");
     assert_eq!(sent["depends_on"], json!([SIBLING]));
     assert_eq!(sent["host"], "build");
+
+    // `local` is a choice too: with no host, a subtask can go to a free one.
+    seen.lock().unwrap().clear();
+    let mut here = vec!["--host", "local"];
+    here.extend(line);
+    let (code, _, stderr) = ariadne(&endpoint, &here).await;
+    server.abort();
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(body(&seen, "POST /v1/tasks")["host"], "local");
 }
 
 #[tokio::test]

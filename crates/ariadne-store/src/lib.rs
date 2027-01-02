@@ -84,7 +84,7 @@ pub use pr_operations::{PrOperationEnd, PrOperationOwner, StartPrOperation, Task
 pub use pull_request_comments::NewPullRequestComment;
 pub use pull_requests::{NewPullRequest, PullRequestFilter, PullRequestTold};
 pub use remote_tasks::{
-    NewRemoteTask, NewStandaloneTask, RemoteMove, RemoteTaskContext, RevokeOutcome,
+    NewRemoteTask, NewStandaloneTask, RemoteMove, RemoteParent, RemoteTaskContext, RevokeOutcome,
 };
 pub use repositories::{NewRepository, RepositoryUpdate};
 pub use session_page::{

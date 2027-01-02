@@ -953,6 +953,7 @@ async fn a_reserved_task_of_no_goal_is_pushed_while_its_worker_has_not_answered(
                 moving: None,
                 move_plan: None,
                 move_waits: 0,
+                ..Default::default()
             },
             &[],
         )

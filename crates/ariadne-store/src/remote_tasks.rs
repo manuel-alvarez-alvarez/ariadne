@@ -20,6 +20,27 @@ pub struct RemoteTaskContext {
     /// The move whose revoke cancelled this copy.
     #[sqlx(default)]
     pub revoked_by: Option<String>,
+    /// The parent of a subtask on its source, as JSON (hosts, "Content of a
+    /// worker draft").
+    #[sqlx(default)]
+    pub parent: Option<String>,
+}
+
+/// The parent that a worker draft names: a task of the source, which the
+/// worker has no record of.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RemoteParent {
+    pub id: String,
+    pub title: String,
+    /// The fan-out step of the parent that the subtask belongs to.
+    pub step: String,
+}
+
+impl RemoteTaskContext {
+    /// The parent of the task on its source, where it is a subtask.
+    pub fn parent(&self) -> Option<RemoteParent> {
+        serde_json::from_str(self.parent.as_deref()?).ok()
+    }
 }
 
 /// A task without a goal, as the user creates it.
@@ -60,6 +81,8 @@ pub struct NewRemoteTask {
     pub agents: Vec<NewTaskAgent>,
     /// Where the source moved the task here (hosts).
     pub moved: Option<RemoteMove>,
+    /// The parent on the source, for a subtask.
+    pub parent: Option<RemoteParent>,
 }
 
 /// The move that brings a task to this worker (hosts).
@@ -82,6 +105,12 @@ pub enum RevokeOutcome {
     Missing,
     Running,
     Changed,
+}
+
+fn parent_json(parent: &Option<RemoteParent>) -> Option<String> {
+    parent
+        .as_ref()
+        .map(|parent| serde_json::to_string(parent).expect("a parent serializes"))
 }
 
 const TASK_STEPS: &str = "SELECT fan_out, parallel, COALESCE(?, '') AS goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM remote_task_steps WHERE task_id = ? UNION ALL SELECT '' AS fan_out, '' AS parallel, goal_id, ordinal, id, title, description, skills, ranks, session, gates FROM goal_steps WHERE goal_id = ? AND NOT EXISTS (SELECT 1 FROM remote_task_steps WHERE task_id = ?) ORDER BY fan_out, ordinal";
@@ -326,6 +355,27 @@ impl Store {
         )
     }
 
+    /// The parent on its source of each remote subtask of this worker, by the
+    /// id of the subtask.
+    pub async fn remote_parents(&self) -> Result<std::collections::HashMap<String, String>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT task_id, json_extract(parent, '$.id') FROM remote_task_contexts
+              WHERE parent IS NOT NULL",
+        )
+        .fetch_all(self.r())
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Whether `task` has a parent, here or on the source that sent it.
+    pub async fn is_subtask(&self, task: &Task) -> Result<bool> {
+        Ok(task.is_subtask()
+            || self
+                .remote_task_context(&task.id)
+                .await?
+                .is_some_and(|context| context.parent.is_some()))
+    }
+
     /// Local context or a task's saved source context. This never creates a goal.
     pub async fn task_goal(&self, task: &Task) -> Result<Goal> {
         let ctx = match self.remote_task_context(&task.id).await? {
@@ -347,6 +397,7 @@ impl Store {
                 authorized_revision: Some(1),
                 move_id: String::new(),
                 revoked_by: None,
+                parent: None,
             },
         };
         Ok(Goal {
@@ -482,9 +533,10 @@ impl Store {
             Some(moved) => moved.branch.clone(),
             None => crate::tasks::branch_name(&new.title, &new.id),
         };
-        sqlx::query("INSERT INTO remote_task_contexts (task_id, source_daemon_id, source_goal_id, source_title, source_description, workflow, request, move_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO remote_task_contexts (task_id, source_daemon_id, source_goal_id, source_title, source_description, workflow, request, move_id, parent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&new.id).bind(&new.source_daemon_id).bind(&new.source_goal_id).bind(&new.source_title)
             .bind(&new.source_description).bind(&new.workflow).bind(&new.request).bind(&move_id)
+            .bind(parent_json(&new.parent))
             .execute(&mut *tx).await?;
         sqlx::query("INSERT INTO tasks (id, goal_id, repo_id, title, description, branch, created_at, updated_at, title_source, title_session_id, base_branch, landing, issue_url) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&new.id).bind(&new.source_goal_id).bind(&new.repo_id).bind(&new.title).bind(&new.description)
@@ -530,9 +582,9 @@ impl Store {
         Self::check_step_staffing(&new.steps, new.landing, &mut new.agents, None)?;
         let ts = now();
         let moved = new.moved.take().expect("a replacement is a move");
-        sqlx::query("UPDATE remote_task_contexts SET source_goal_id=?, source_title=?, source_description=?, workflow=?, request=?, revision=revision+1, authorized_revision=NULL, move_id=? WHERE task_id=?")
+        sqlx::query("UPDATE remote_task_contexts SET source_goal_id=?, source_title=?, source_description=?, workflow=?, request=?, revision=revision+1, authorized_revision=NULL, move_id=?, parent=? WHERE task_id=?")
             .bind(&new.source_goal_id).bind(&new.source_title).bind(&new.source_description)
-            .bind(&new.workflow).bind(&new.request).bind(&moved.id).bind(&new.id).execute(&mut *tx).await?;
+            .bind(&new.workflow).bind(&new.request).bind(&moved.id).bind(parent_json(&new.parent)).bind(&new.id).execute(&mut *tx).await?;
         sqlx::query("UPDATE tasks SET title=?, description=?, branch=?, status='pending', step=NULL, wait=NULL, stalled=0, merge_commit=NULL, pr_url=NULL, updated_at=?, title_source=?, title_session_id=?, base_branch=?, landing=?, issue_url=? WHERE id=?")
             .bind(&new.title).bind(&new.description).bind(&moved.branch).bind(&ts).bind(&new.title_source).bind(&new.title_session_id).bind(&new.base_branch).bind(new.landing.as_str()).bind(&new.issue_url).bind(&new.id)
             .execute(&mut *tx).await?;
@@ -663,12 +715,20 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        let ended = Self::cancel_subtasks_in_tx(
+            &mut tx,
+            id,
+            Actor::User,
+            Some("the source moved the task to another host"),
+        )
+        .await?;
         Self::record_revocation_in_tx(&mut tx, id, move_id).await?;
         tx.commit().await?;
         self.publish(Change::TaskUpdated {
             task: self.get_task(id).await?,
             transition: Some(transition),
         });
+        self.publish_ended_subtasks(ended).await?;
         Ok(RevokeOutcome::Revoked)
     }
 

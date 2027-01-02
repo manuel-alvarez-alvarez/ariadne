@@ -12,6 +12,10 @@ use crate::agents::prompts;
 
 use super::{SPAWN_RETRY_BUDGET, Scheduler};
 
+/// What the agent of a fan-out step has still to hear of a subtask: the key
+/// of its one message, and the text.
+type News = (String, String);
+
 impl Scheduler {
     /// Whether subtask `task` has still to wait for the pass of its fan-out
     /// step: it starts only while its parent is `in_progress` on that step
@@ -46,6 +50,10 @@ impl Scheduler {
         let Some(parent) = self.store.parent_of(task).await? else {
             return Ok(());
         };
+        // The worker of a far parent ends the steps of it.
+        if parent.is_far() {
+            return Ok(());
+        }
         // The parent gets a pass of its own: a pass inside this one would
         // grow with the depth of the tree.
         if parent.status() == TaskStatus::InProgress {
@@ -75,7 +83,17 @@ impl Scheduler {
                 self.launcher.acp.wake_task(&subtask.id);
             }
         }
-        let untold = self.store.untold_subtask_failures(task).await?;
+        let mut untold: Vec<News> = Vec::new();
+        for failure in self.store.untold_subtask_failures(task).await? {
+            let text = prompts::subtask_failed_notice(&failure.subtask, failure.reason.as_deref());
+            untold.push((failure.transition, text));
+        }
+        // A squash that the worktree of this task cannot take is news too
+        // (hosts, "News of a blocked merge").
+        for blocked in self.store.untold_blocked_landings(task).await? {
+            let text = prompts::blocked_merge_notice(&blocked.subtask, blocked.reason.as_deref());
+            untold.push((blocked.transition, text));
+        }
         if untold.is_empty() {
             return Ok(());
         }
@@ -126,7 +144,7 @@ impl Scheduler {
                 if self.task_held(task, true, None).await? {
                     return Ok(());
                 }
-                info!(task = %task.id, column = %step, "a subtask failed, resuming the agent of the step");
+                info!(task = %task.id, column = %step, "a subtask has news, resuming the agent of the step");
                 match self.launcher.start_step_agent(task, agent).await {
                     Ok(session) => session,
                     Err(error) => {
@@ -137,14 +155,12 @@ impl Scheduler {
                 }
             }
         };
-        let transitions: Vec<String> = untold.iter().map(|f| f.transition.clone()).collect();
+        let transitions: Vec<String> = untold.iter().map(|(key, _)| key.clone()).collect();
         let claimed = self.store.claim_subtask_failures(&transitions).await?;
         let news: Vec<String> = untold
             .iter()
-            .filter(|failure| claimed.contains(&failure.transition))
-            .map(|failure| {
-                prompts::subtask_failed_notice(&failure.subtask, failure.reason.as_deref())
-            })
+            .filter(|(key, _)| claimed.contains(key))
+            .map(|(_, text)| text.clone())
             .collect();
         if news.is_empty() {
             return Ok(());

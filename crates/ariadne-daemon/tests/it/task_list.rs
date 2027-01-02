@@ -211,6 +211,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
                 moving: None,
                 move_plan: None,
                 move_waits: 0,
+                ..Default::default()
             },
             std::slice::from_ref(&staffed.id),
         )
@@ -235,7 +236,7 @@ async fn fill(h: &Harness, goal: &Goal, repo: &Repository, number: i64) -> Fille
 
     let remote = new_id();
     let draft = json!({
-        "repo_id": repo.id, "title": "remote", "description": "d",
+        "repo_id": repo.id, "title": "remote", "description": "d", "landing": "merge",
         "source_goal": {"daemon_id": "source-daemon", "goal_id": new_id(),
                         "title": "Source goal", "description": "Source instructions"},
         "workflow": {"name": "saved-workflow", "steps": [

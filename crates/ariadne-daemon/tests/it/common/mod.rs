@@ -2661,6 +2661,16 @@ impl Harness {
             .unwrap();
     }
 
+    /// Keep `request` as the unanswered draft of far task `id`.
+    pub(crate) async fn store_request(&self, id: &str, request: &str) {
+        sqlx::query("UPDATE source_task_references SET request = ? WHERE id = ?")
+            .bind(request)
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .unwrap();
+    }
+
     /// The revision of the last fleet state this daemon made, as the store
     /// keeps it (daemon-link).
     pub(crate) async fn stored_fleet_revision(&self) -> i64 {
