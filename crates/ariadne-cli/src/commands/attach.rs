@@ -1,9 +1,8 @@
 //! Attach/logs helpers: resolve an Ariadne id to a session's console.
 //!
-//! The id is a session, task or goal id — a task or goal one resolves to the
-//! session of the wanted seat (the current column's agent for tasks, the
-//! orchestrator for goals). With no live session for it, attach revives the most recent
-//! matching session (`POST /v1/sessions/{id}/resume`) and attaches to the
+//! The id is a session or task id — a task one resolves to the session of the
+//! wanted seat, by default that of the current column's agent. With no live
+//! session for it, attach revives the most recent matching session (`POST /v1/sessions/{id}/resume`) and attaches to the
 //! fresh agent that resumes the same conversation. An agent that attach
 //! itself revived goes with its console: when the console closes with no
 //! turn running, attach ends the session again ([`end_revived`]).
@@ -29,71 +28,66 @@ fn hint(message: &str) -> String {
     style::paint(view().color, style::META, message)
 }
 
-/// The sessions of the id that its console can be, the best one first, plus
-/// the seat they are of: task first (default agent), then goal (default
-/// orchestrator).
+/// The sessions of the task that its console can be, the best one first, plus
+/// the seat they are of: by default that of the agent of its current column.
 ///
-/// With no sessions on either side the id itself decides the wording — a task
-/// without sessions used to be reported as a missing *orchestrator* session,
-/// and an id naming nothing at all got the same message as a real task.
+/// With no session, the id itself decides the wording: an id that names no
+/// task is not one that has no session yet.
 async fn candidates(
     client: &Client,
     id: &str,
     seat: Option<Seat>,
 ) -> Result<(Vec<SessionEntryDto>, Seat)> {
-    for (query, default) in [("task", Seat::Agent), ("goal", Seat::Orchestrator)] {
-        let page: SessionPageDto = client
-            .get_json(&query_path(
-                "/v1/sessions",
-                &SessionPageQuery {
-                    all: Some(true),
-                    task: (query == "task").then(|| id.to_string()),
-                    goal: (query == "goal").then(|| id.to_string()),
-                    ..SessionPageQuery::default()
-                },
-            )?)
-            .await?;
-        let mut sessions = page.sessions;
-        if sessions.is_empty() {
-            continue;
-        }
-        let wanted = seat.unwrap_or(default);
-        // The agents of the columns a task has left keep their sessions, live
-        // or not. A task's console is its current column's, so the listing is
-        // narrowed to the agents of that column before a session is picked
-        // from it. The agent of a fan-out step sits in another seat, so the
-        // id of the agent decides, and not the seat.
-        let agents = match query == "task" && wanted == Seat::Agent {
-            true => current_agents(client, id).await?,
-            false => Vec::new(),
+    let wanted = seat.unwrap_or(Seat::Agent);
+    let page: SessionPageDto = client
+        .get_json(&query_path(
+            "/v1/sessions",
+            &SessionPageQuery {
+                all: Some(true),
+                task: Some(id.to_string()),
+                ..SessionPageQuery::default()
+            },
+        )?)
+        .await?;
+    let mut sessions = page.sessions;
+    if sessions.is_empty() {
+        return match found::<serde_json::Value>(client, &format!("/v1/tasks/{id}")).await? {
+            Some(_) => Ok((sessions, wanted)),
+            None => bail!("no such task or session: {id}"),
         };
-        if agents.is_empty() {
-            sessions.retain(|s| s.seat == Some(wanted));
-        } else {
-            let place = |s: &SessionEntryDto| {
-                let agent = s.task_agent_id.as_deref()?;
-                agents.iter().position(|a| a == agent)
-            };
-            sessions.retain(|s| place(s).is_some());
-            // The member that asks comes first, then the others in the order
-            // of their list.
-            sessions.sort_by_key(|s| {
-                let asks = s.status.is_some_and(|status| status.is_live())
-                    && s.attention_reason.is_some_and(|reason| reason.is_prompt());
-                (!asks, place(s))
-            });
-        }
-        return Ok((sessions, wanted));
     }
-    for (kind, default) in [("tasks", Seat::Agent), ("goals", Seat::Orchestrator)] {
-        if found::<serde_json::Value>(client, &format!("/v1/{kind}/{id}"))
-            .await?
-            .is_some()
-        {
-            return Ok((vec![], seat.unwrap_or(default)));
-        }
+    // The agents of the columns a task has left keep their sessions, live or
+    // not. A task's console is its current column's, so the listing is
+    // narrowed to the agents of that column before a session is picked from
+    // it. The agent of a fan-out step sits in another seat, so the id of the
+    // agent decides, and not the seat.
+    let agents = match wanted == Seat::Agent {
+        true => current_agents(client, id).await?,
+        false => Vec::new(),
+    };
+    if agents.is_empty() {
+        // A task with no agent on a step, such as one that ended, has the
+        // session of its last agent: of an agent, else of its orchestrator.
+        let of_seat = match seat {
+            None if !sessions.iter().any(|s| s.seat == Some(wanted)) => Seat::Orchestrator,
+            _ => wanted,
+        };
+        sessions.retain(|s| s.seat == Some(of_seat));
+        return Ok((sessions, of_seat));
     }
-    bail!("no such task, goal or session: {id}")
+    let place = |s: &SessionEntryDto| {
+        let agent = s.task_agent_id.as_deref()?;
+        agents.iter().position(|a| a == agent)
+    };
+    sessions.retain(|s| place(s).is_some());
+    // The member that asks comes first, then the others in the order of their
+    // list.
+    sessions.sort_by_key(|s| {
+        let asks = s.status.is_some_and(|status| status.is_live())
+            && s.attention_reason.is_some_and(|reason| reason.is_prompt());
+        (!asks, place(s))
+    });
+    Ok((sessions, wanted))
 }
 
 /// The agents of the column a task is in, which are the ones its console can
@@ -107,9 +101,9 @@ async fn current_agents(client: &Client, task_id: &str) -> Result<Vec<String>> {
     let Some(step) = task.step.as_deref() else {
         return Ok(Vec::new());
     };
-    let steps = task_steps(client, &task).await;
+    let steps = task_steps(&task);
     let owners: Vec<&str> = match task.members.is_empty() {
-        true => vec![session_owner(&steps, step)],
+        true => vec![session_owner(steps, step)],
         false => task
             .members
             .iter()
@@ -133,7 +127,7 @@ async fn found<T: serde::de::DeserializeOwned>(client: &Client, path: &str) -> R
     }
 }
 
-/// Find the live session for a task or goal seat. Its persisted status is
+/// Find the live session for a task seat. Its persisted status is
 /// the liveness check: the daemon's runtime owns the agent, and the liveness
 /// sweep keeps the row honest.
 pub(crate) async fn resolve_live(
@@ -218,17 +212,11 @@ async fn attach_session(
     attach_to_revived(client, &session, console).await
 }
 
-/// The columns of the task's workflow: those it ran with, else its goal's,
-/// else its own. Empty where the goal cannot be read.
-async fn task_steps(client: &Client, t: &TaskDto) -> Vec<ariadne_api::workflows::WorkflowStepDto> {
-    match (&t.execution_context, &t.goal_id) {
-        (Some(context), _) => context.workflow.steps.clone(),
-        (None, Some(goal_id)) => client
-            .get_json::<ariadne_api::goals::GoalDto>(&format!("/v1/goals/{goal_id}"))
-            .await
-            .map(|g| g.steps)
-            .unwrap_or_default(),
-        (None, None) => t.steps.clone(),
+/// The columns of the task's workflow: those its source sent, else its own.
+fn task_steps(t: &TaskDto) -> &[ariadne_api::workflows::WorkflowStepDto] {
+    match &t.execution_context {
+        Some(context) => &context.workflow.steps,
+        None => &t.steps,
     }
 }
 
@@ -257,8 +245,8 @@ pub(crate) fn session_owner<'a>(
 /// column idle between its turns, which carries a session but no live one.
 pub(crate) async fn resolve_step(client: &Client, task_id: &str, step: &str) -> Result<SessionDto> {
     let t: TaskDto = client.get_json(&format!("/v1/tasks/{task_id}")).await?;
-    let steps = task_steps(client, &t).await;
-    let owner = session_owner(&steps, step);
+    let steps = task_steps(&t);
+    let owner = session_owner(steps, step);
     let agent = t
         .agents
         .iter()
@@ -279,8 +267,8 @@ pub(crate) async fn attach_step(client: &Client, task_id: &str, step: &str) -> R
     attach_to(client, &session, &LiveConsole).await
 }
 
-/// Attach to a task or goal id: the live session of the wanted seat, or the
-/// most recent resumable session of that seat revived.
+/// Attach to a task id: the live session of the wanted seat, or the most
+/// recent resumable session of that seat revived.
 pub(crate) async fn attach(client: &Client, id: &str, seat: Option<Seat>) -> Result<()> {
     attach_seat(client, id, seat, &LiveConsole).await
 }
@@ -300,7 +288,7 @@ async fn attach_seat(
     }
 }
 
-/// `ariadne attach <id>`: session, task or goal id.
+/// `ariadne attach <id>`: session or task id.
 pub(crate) async fn attach_any(client: &Client, id: &str, seat: Option<Seat>) -> Result<()> {
     attach_any_on(client, id, seat, &LiveConsole).await
 }
@@ -311,7 +299,7 @@ async fn attach_any_on(
     seat: Option<Seat>,
     console: &impl Console,
 ) -> Result<()> {
-    // Which of the three it is decides everything below, so a short id that
+    // Which of the two it is decides everything below, so a short id that
     // names one of each is refused here rather than resolved to whichever
     // list happens to be probed first.
     let id = &crate::commands::resolve::attachable(client, id).await?;
@@ -319,7 +307,7 @@ async fn attach_any_on(
         if seat.is_some() {
             bail!(
                 "--seat does not apply to a session id: {id} is already the {} session of that agent \
-                 (pass the task or goal id to pick a seat)",
+                 (pass the task id to pick a seat)",
                 session.seat.map_or("-", |seat| seat.as_str())
             );
         }
@@ -829,9 +817,9 @@ mod tests {
         server.abort();
     }
 
-    /// `attach_any` revives and kills an ended session id, a task id with no
-    /// live session, and a goal id with no live session, and never kills a
-    /// session that was already live before the attach.
+    /// `attach_any` revives and kills an ended session id and a task id with no
+    /// live session, and never kills a session that was already live before the
+    /// attach.
     #[tokio::test]
     async fn attach_any_ends_a_revived_session_and_leaves_a_live_one() {
         use std::sync::{Arc, Mutex};
@@ -846,8 +834,6 @@ mod tests {
         const LIVE_SESSION: &str = "01m00000000000000000000002";
         const ENDED_TASK: &str = "01m00000000000000000000003";
         const ENDED_TASK_SESSION: &str = "01m00000000000000000000013";
-        const ENDED_GOAL: &str = "01m00000000000000000000004";
-        const ENDED_GOAL_SESSION: &str = "01m00000000000000000000014";
         const LIVE_TASK: &str = "01m00000000000000000000005";
         const LIVE_TASK_SESSION: &str = "01m00000000000000000000015";
 
@@ -885,31 +871,26 @@ mod tests {
             };
             Ok(Json(SessionDto {
                 status,
-                ..session(&id, ENDED_GOAL, task)
+                ..session(&id, "01GOAL", task)
             }))
         }
 
         async fn listed(Query(query): Query<SessionPageQuery>) -> Json<SessionPageDto> {
-            let sessions = match (query.task.as_deref(), query.goal.as_deref()) {
-                (Some(ENDED_TASK), _) => {
+            let sessions = match query.task.as_deref() {
+                Some(ENDED_TASK) => {
                     vec![seat_entry(
                         ENDED_TASK_SESSION,
                         Seat::Agent,
                         SessionStatus::Exited,
                     )]
                 }
-                (Some(LIVE_TASK), _) => {
+                Some(LIVE_TASK) => {
                     vec![seat_entry(
                         LIVE_TASK_SESSION,
                         Seat::Agent,
                         SessionStatus::Running,
                     )]
                 }
-                (_, Some(ENDED_GOAL)) => vec![seat_entry(
-                    ENDED_GOAL_SESSION,
-                    Seat::Orchestrator,
-                    SessionStatus::Exited,
-                )],
                 _ => Vec::new(),
             };
             Json(SessionPageDto {
@@ -928,7 +909,7 @@ mod tests {
             api.resumed.lock().unwrap().push(id.clone());
             Json(SessionDto {
                 status: SessionStatus::Running,
-                ..session(&id, ENDED_GOAL, None)
+                ..session(&id, "01GOAL", None)
             })
         }
 
@@ -948,7 +929,7 @@ mod tests {
 
         async fn kill(State(api): State<Api>, Path(id): Path<String>) -> Json<SessionDto> {
             api.killed.lock().unwrap().push(id.clone());
-            Json(session(&id, ENDED_GOAL, None))
+            Json(session(&id, "01GOAL", None))
         }
 
         let api = Api::default();
@@ -966,13 +947,7 @@ mod tests {
         let client = Client::tcp(format!("http://{address}"));
         let console = ClosingConsole::default();
 
-        for target in [
-            ENDED_SESSION,
-            ENDED_TASK,
-            ENDED_GOAL,
-            LIVE_SESSION,
-            LIVE_TASK,
-        ] {
+        for target in [ENDED_SESSION, ENDED_TASK, LIVE_SESSION, LIVE_TASK] {
             attach_any_on(&client, target, None, &console)
                 .await
                 .unwrap();
@@ -984,18 +959,17 @@ mod tests {
             [
                 ENDED_SESSION,
                 ENDED_TASK_SESSION,
-                ENDED_GOAL_SESSION,
                 LIVE_SESSION,
                 LIVE_TASK_SESSION,
             ]
         );
         assert_eq!(
             *api.resumed.lock().unwrap(),
-            [ENDED_SESSION, ENDED_TASK_SESSION, ENDED_GOAL_SESSION]
+            [ENDED_SESSION, ENDED_TASK_SESSION]
         );
         assert_eq!(
             *api.killed.lock().unwrap(),
-            [ENDED_SESSION, ENDED_TASK_SESSION, ENDED_GOAL_SESSION]
+            [ENDED_SESSION, ENDED_TASK_SESSION]
         );
     }
 

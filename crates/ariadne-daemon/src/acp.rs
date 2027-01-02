@@ -42,7 +42,7 @@ use ariadne_api::trajectory::{LoginMethodDto, LoginMethodKind, SessionLoginDto};
 use ariadne_core::acp::LaunchConfig;
 use ariadne_core::id::new_id;
 use ariadne_core::models::agent_of;
-use ariadne_core::{GoalStatus, PermissionMode, PromptKind, TokenUsage};
+use ariadne_core::{PermissionMode, PromptKind, TokenUsage};
 use ariadne_store::{ModelUsage, PullRequestTold, ReportedCost, Store, UsageReport};
 
 use crate::acp_calls::{self, PromptTurn, Steer, auth_required};
@@ -263,9 +263,8 @@ pub struct AcpLaunch {
     pub repository_path: String,
     /// The repository's permission mode, resolved before the launch.
     pub permission_mode: PermissionMode,
-    /// The goal this session orchestrates; None for every other seat. While
-    /// that goal is in planning, the daemon refuses the agent's
-    /// `ExitPlanMode` (acp-runtime, "ExitPlanMode of a planning orchestrator").
+    /// The goal this session orchestrates; None for every other seat. Its
+    /// first prompt asks it for the title.
     #[serde(default)]
     pub orchestrated_goal: Option<String>,
     /// Whether the launch sets the session's mode to `default` (acp-runtime,
@@ -1144,9 +1143,6 @@ struct ConfigSwitch {
 struct Outbound {
     connection: Arc<tokio::sync::OnceCell<ConnectionTo<Agent>>>,
     sending: Arc<tokio::sync::Mutex<()>>,
-    /// The `plan` mode this launch set, which an approval of the plan ends
-    /// ([`AcpRuntime::end_plan_mode`]). None where the launch set none.
-    plan_mode: Arc<Mutex<Option<ModeOffer>>>,
     login: Arc<Mutex<Option<LoginWait>>>,
     /// What the agent takes in a prompt, once `initialize` told it.
     prompt_capabilities: Arc<OnceLock<ariadne_store::PromptCapabilities>>,
@@ -1823,66 +1819,6 @@ impl AcpRuntime {
         .await;
         switches.send(Change::Choice(choice))?;
         Ok(())
-    }
-
-    /// End the `plan` mode the session's launch set: the user approved the
-    /// plan (acp-runtime, "Mode after the approval"). The session goes back to
-    /// the mode it ran in before ([`ModeOffer::mode_after`]).
-    ///
-    /// The call goes out on its own task, and nothing waits on it: the
-    /// approval can come inside a turn, and an agent may hold a mode change
-    /// until its turn ends. A session
-    /// whose launch set no plan mode, or whose agent is gone, changes nothing.
-    pub(crate) fn end_plan_mode(&self, session_id: &str) {
-        let outbound = {
-            let running = self.inner.running.lock().expect("acp registry lock");
-            running.get(session_id).map(|agent| agent.outbound.clone())
-        };
-        let Some(outbound) = outbound else {
-            return;
-        };
-        let Some(plan) = outbound
-            .plan_mode
-            .lock()
-            .expect("ACP plan mode lock")
-            .take()
-        else {
-            return;
-        };
-        let Some(connection) = outbound.connection.get().cloned() else {
-            return;
-        };
-        let Some(mode) = plan.mode_after() else {
-            return;
-        };
-        let runtime = self.clone();
-        let session_id = session_id.to_string();
-        tokio::spawn(async move {
-            let sent = match &plan.switch {
-                ModeSwitch::ConfigOption(config_id) => connection
-                    .send_request(v1::SetSessionConfigOptionRequest::new(
-                        plan.agent_session.clone(),
-                        config_id.clone(),
-                        v1::SessionConfigOptionValue::value_id(mode.clone()),
-                    ))
-                    .block_task()
-                    .await
-                    .map(|_| ()),
-                ModeSwitch::SessionMode => connection
-                    .send_request(v1::SetSessionModeRequest::new(
-                        plan.agent_session.clone(),
-                        mode.clone(),
-                    ))
-                    .block_task()
-                    .await
-                    .map(|_| ()),
-            };
-            if let Err(error) = sent {
-                let key = runtime.gateway_key(&session_id);
-                let error = without_key(key.as_deref(), format!("{error:#}"));
-                tracing::warn!(session = %session_id, mode, %error, "the session stayed in plan mode after the plan was approved");
-            }
-        });
     }
 
     /// Hand the running agent a prompt from the daemon itself — a scheduler
@@ -3332,12 +3268,6 @@ impl AcpRuntime {
             questions: io.questions.clone(),
             reports: io.reports.clone(),
             subagents: io.subagents.clone(),
-            orchestrated_goal: launch.orchestrated_goal.clone(),
-            ariadne_server: launch
-                .config
-                .mcp_servers
-                .first()
-                .map(|server| server.name.clone()),
         };
         if let Some(history) = &recovery {
             incoming.restore_prior_turn_state(history).await;
@@ -4917,10 +4847,6 @@ struct RuntimeIncoming {
     reports: Followers,
     /// The children the agent announced this launch.
     subagents: Subagents,
-    /// The goal this session orchestrates, None for every other seat.
-    orchestrated_goal: Option<String>,
-    /// The name of the MCP server the daemon passed this launch: Ariadne's.
-    ariadne_server: Option<String>,
 }
 
 impl RuntimeIncoming {
@@ -5493,20 +5419,6 @@ impl RuntimeIncoming {
         );
         payload["options"] = params.get("options").cloned().unwrap_or_default();
         let signature = permission_signature(&params["toolCall"]);
-        if signature.tool_name == EXIT_PLAN_MODE && self.goal_in_planning().await {
-            let selected = console_rejecting_option(params);
-            return Ok(self
-                .answer_in_planning(params, session_id, payload, requested_at, selected)
-                .await);
-        }
-        if self.is_ariadne_tool(&signature.tool_name)
-            && let Some(selected) = allowing_agent_option(params)
-            && self.goal_in_planning().await
-        {
-            return Ok(self
-                .answer_in_planning(params, session_id, payload, requested_at, Some(selected))
-                .await);
-        }
         // The learned row's key and the request's risk tags. The model reads
         // neither: it is given the raw input.
         let key = normalize(
@@ -5792,79 +5704,6 @@ impl RuntimeIncoming {
         Ok(json!({"outcome": outcome}))
     }
 
-    /// Whether this session orchestrates a goal that is in planning now.
-    async fn goal_in_planning(&self) -> bool {
-        let Some(goal_id) = &self.orchestrated_goal else {
-            return false;
-        };
-        self.sink
-            .runtime
-            .inner
-            .store
-            .get_goal(goal_id)
-            .await
-            .is_ok_and(|goal| goal.status() == GoalStatus::Planning)
-    }
-
-    /// Whether `tool_name` is a tool of the MCP server the daemon passed at
-    /// launch.
-    fn is_ariadne_tool(&self, tool_name: &str) -> bool {
-        self.ariadne_server
-            .as_deref()
-            .is_some_and(|server| names_server_tool(server, tool_name))
-    }
-
-    /// Answer a planning orchestrator's permission request with `selected`,
-    /// in every repository permission mode (acp-runtime, "ExitPlanMode of a
-    /// planning orchestrator"): the rejecting option for `ExitPlanMode`,
-    /// because the user's approval is what ends plan mode, and the allowing
-    /// option for an Ariadne tool. The request and the reply are recorded as
-    /// every daemon answer is, decided by `plan`.
-    async fn answer_in_planning(
-        &self,
-        params: &Value,
-        session_id: Value,
-        mut payload: Value,
-        requested_at: Instant,
-        selected: Option<String>,
-    ) -> Value {
-        let decided_by = "plan";
-        payload["decided_by"] = json!(decided_by);
-        payload["waiting"] = json!(false);
-        self.end_text().await;
-        self.sink.emit("permission_request", payload).await;
-        let reply = PermissionReplyDto {
-            session_id,
-            option_id: selected.clone(),
-            console_option_id: None,
-            decided_by: decided_by.into(),
-            label: None,
-            danger: None,
-            allow_threshold: None,
-            deny_threshold: None,
-            ai_error: None,
-            operation: None,
-            risk_tags: None,
-            cap: None,
-            probabilities: None,
-            learned_id: None,
-            learned_level: None,
-            learned_key: None,
-        };
-        crate::metrics::record_permission(
-            decided_by,
-            permission_answer(selected.as_deref(), None, params),
-            metric_tool_name_of(&params["toolCall"]),
-            requested_at.elapsed().as_secs_f64(),
-        );
-        self.sink.emit("permission.replied", json!(reply)).await;
-        let outcome = selected.map_or_else(
-            || json!({"outcome": "cancelled"}),
-            |option_id| json!({"outcome": "selected", "optionId": option_id}),
-        );
-        json!({"outcome": outcome})
-    }
-
     /// Find an allowing command row, then a family row, whose risk tags hold
     /// every tag of the request. A
     /// request with no `rawInput` never matches one.
@@ -6064,33 +5903,16 @@ async fn run_protocol(
     if rpc.default_mode {
         options = enter_default_mode(rpc, &session_id, options, setup.modes.as_mut()).await?;
     }
-    if config.plan_mode {
-        options = enter_plan_mode(rpc, &session_id, options, setup.modes.as_ref()).await;
-    }
     // The launch's display state starts from what the session opened with,
-    // after the pins and the plan mode (acp-runtime, "Opening state of a
+    // after the pins and the default mode (acp-runtime, "Opening state of a
     // launch"). A mode change the agent reported meanwhile is newer than the
-    // answer, unless the daemon set `plan` after it. A reconnect replays setup
-    // answers that the state has moved past, so it writes nothing.
-    let planning = matches!(
-        rpc.outbound
-            .plan_mode
-            .lock()
-            .expect("ACP plan mode lock")
-            .as_ref(),
-        Some(ModeOffer {
-            switch: ModeSwitch::SessionMode,
-            ..
-        })
-    );
+    // answer. A reconnect replays setup answers that the state has moved past,
+    // so it writes nothing.
     let modes = setup
         .modes
         .as_ref()
         .map(|modes| ariadne_store::SessionModes {
-            current_id: Some(match planning {
-                true => PLAN_MODE.to_string(),
-                false => modes.current_mode_id.0.to_string(),
-            }),
+            current_id: Some(modes.current_mode_id.0.to_string()),
             available: modes
                 .available_modes
                 .iter()
@@ -6103,7 +5925,7 @@ async fn run_protocol(
             .update_display(&json!(session_id), &["mode", "config_options"], |state| {
                 let reported = state.mode.take().and_then(|mode| mode.current_id);
                 state.mode = modes.map(|mut modes| {
-                    if !planning && reported.is_some() {
+                    if reported.is_some() {
                         modes.current_id = reported;
                     }
                     modes
@@ -6112,12 +5934,6 @@ async fn run_protocol(
             })
             .await;
     }
-    // The user can approve the plan while the launch is under way. The
-    // approval then found no plan mode to end.
-    if config.plan_mode && planning_ended(&rpc.sink).await {
-        rpc.sink.runtime.end_plan_mode(&rpc.sink.session_id);
-    }
-
     rpc.sink
         .runtime
         .report_setup(&rpc.sink.session_id, Setup::Ready);
@@ -6401,14 +6217,6 @@ async fn apply_choice(
         None => Err(anyhow!("the agent no longer offers this mode")),
     };
     if result.is_ok() {
-        // The user's mode stands after the plan is approved too.
-        if is_mode {
-            rpc.outbound
-                .plan_mode
-                .lock()
-                .expect("ACP plan mode lock")
-                .take();
-        }
         // A new model reads the seat brief again, as after a switch.
         if is_model {
             rpc.brief = rpc.seat_brief.clone();
@@ -7032,104 +6840,49 @@ fn category_name(category: &v1::SessionConfigOptionCategory) -> &str {
     }
 }
 
-/// Whether `tool_name` is `mcp__<server>__<tool>`, with `<tool>` holding no
-/// `__`: a tool of another server whose name only starts the same way has a
-/// further `__` in the rest (acp-runtime, "Name of an Ariadne tool").
-fn names_server_tool(server: &str, tool_name: &str) -> bool {
-    tool_name
-        .strip_prefix("mcp__")
-        .and_then(|rest| rest.strip_prefix(server))
-        .and_then(|rest| rest.strip_prefix("__"))
-        .is_some_and(|tool| !tool.is_empty() && !tool.contains("__"))
-}
-
 /// The id of the mode in which Claude's agent asks for each permission.
 const DEFAULT_MODE: &str = "default";
 
-/// The id of the mode an orchestrator plans in (acp-runtime, "Detection of plan
-/// mode").
-const PLAN_MODE: &str = "plan";
-
-/// The tool an agent calls to leave its plan mode. A planning orchestrator
-/// leaves it when the user approves the plan instead (acp-runtime,
-/// "ExitPlanMode of a planning orchestrator").
-const EXIT_PLAN_MODE: &str = "ExitPlanMode";
-
 /// How an agent offers a mode, and so how the daemon sets it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum ModeSwitch {
-    /// A session configuration option of category `mode`, by its id.
-    ConfigOption(String),
+    /// A session configuration option of category `mode`.
+    ConfigOption,
     /// An ACP session mode, set with `session/set_mode`.
     SessionMode,
 }
 
-/// A mode an agent offers: how it is set, the mode the session runs in now,
-/// and every mode the agent offers.
+/// A mode an agent offers: how it is set, and the mode the session runs in
+/// now.
 #[derive(Debug, Clone, PartialEq)]
 struct ModeOffer {
     switch: ModeSwitch,
     before: Option<String>,
-    offered: Vec<String>,
-    /// The agent's own id of the session the mode was set on.
-    agent_session: String,
-}
-
-impl ModeOffer {
-    /// The mode the session goes back to once planning ends: the one it ran
-    /// in before the daemon set `plan`. Where that is unknown or is `plan`
-    /// itself, `default`, else the first offered mode that is not `plan`.
-    fn mode_after(&self) -> Option<String> {
-        self.before
-            .clone()
-            .filter(|mode| mode != PLAN_MODE)
-            .or_else(|| {
-                self.offered
-                    .iter()
-                    .find(|mode| *mode == "default")
-                    .or_else(|| self.offered.iter().find(|mode| *mode != PLAN_MODE))
-                    .cloned()
-            })
-    }
 }
 
 /// The mode `wanted`, if the agent offers it: a configuration option of
 /// category `mode` with that value, else an ACP session mode with that id.
-/// Codex offers no `plan` either way, and runs as it always has.
 fn mode_offer(
     options: &[v1::SessionConfigOption],
     modes: Option<&v1::SessionModeState>,
-    agent_session: &str,
     wanted: &str,
 ) -> Option<ModeOffer> {
-    if let Some(option) = find_config_option(options, &["mode"], &[]) {
-        let offered: Vec<String> = select_values(option)
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        if offered.iter().any(|mode| mode == wanted) {
-            return Some(ModeOffer {
-                switch: ModeSwitch::ConfigOption(option.id.0.to_string()),
-                before: current_value(option).map(str::to_string),
-                offered,
-                agent_session: agent_session.to_string(),
-            });
-        }
+    if let Some(option) = find_config_option(options, &["mode"], &[])
+        && select_values(option).into_iter().any(|mode| mode == wanted)
+    {
+        return Some(ModeOffer {
+            switch: ModeSwitch::ConfigOption,
+            before: current_value(option).map(str::to_string),
+        });
     }
     let modes = modes?;
-    let offered: Vec<String> = modes
+    modes
         .available_modes
         .iter()
-        .map(|mode| mode.id.0.to_string())
-        .collect();
-    offered
-        .iter()
-        .any(|mode| mode == wanted)
+        .any(|mode| mode.id.0.as_ref() == wanted)
         .then(|| ModeOffer {
             switch: ModeSwitch::SessionMode,
             before: Some(modes.current_mode_id.0.to_string()),
-            offered,
-            agent_session: agent_session.to_string(),
         })
 }
 
@@ -7145,8 +6898,8 @@ async fn set_offered_mode(
     offer: &ModeOffer,
     mode: &str,
 ) -> (Vec<v1::SessionConfigOption>, bool) {
-    let (options, error) = match &offer.switch {
-        ModeSwitch::ConfigOption(_) => {
+    let (options, error) = match offer.switch {
+        ModeSwitch::ConfigOption => {
             match set_pinned_option(rpc, session_id, options, &["mode"], &[], "mode", mode).await {
                 Ok(options) => (options, None),
                 Err(Unpinned { options, error }) => (options, Some(error)),
@@ -7187,9 +6940,6 @@ async fn set_offered_mode(
 /// repository's permission mode decides them (acp-runtime, "Default mode of
 /// Claude").
 ///
-/// It goes before the plan mode, which then goes back to `default` and not
-/// to the mode the agent started in.
-///
 /// Errs, and so ends the launch before its first prompt, where the agent
 /// stays in another mode and the repository's permission mode is not `auto`:
 /// the agent would approve calls that the repository wants decided here.
@@ -7211,7 +6961,7 @@ async fn enter_default_mode(
             permission_mode.as_str()
         )
     };
-    let Some(offer) = mode_offer(&options, modes.as_deref(), session_id, DEFAULT_MODE) else {
+    let Some(offer) = mode_offer(&options, modes.as_deref(), DEFAULT_MODE) else {
         return match permission_mode {
             PermissionMode::Auto => Ok(options),
             _ => Err(refuse()),
@@ -7238,41 +6988,6 @@ fn current_mode(
         .and_then(current_value)
         .map(str::to_string)
         .or_else(|| modes.map(|modes| modes.current_mode_id.0.to_string()))
-}
-
-/// Set the session's `plan` mode, where the agent offers one, before the
-/// first prompt of a launch whose goal is in planning (acp-runtime, "Launches
-/// with plan mode"). A mode that landed is kept for
-/// [`AcpRuntime::end_plan_mode`].
-async fn enter_plan_mode(
-    rpc: &mut Rpc,
-    session_id: &str,
-    options: Vec<v1::SessionConfigOption>,
-    modes: Option<&v1::SessionModeState>,
-) -> Vec<v1::SessionConfigOption> {
-    let Some(plan) = mode_offer(&options, modes, session_id, PLAN_MODE) else {
-        return options;
-    };
-    let (options, landed) = set_offered_mode(rpc, session_id, options, &plan, PLAN_MODE).await;
-    if landed {
-        *rpc.outbound.plan_mode.lock().expect("ACP plan mode lock") = Some(plan);
-    }
-    options
-}
-
-/// Whether the goal of the session is no longer in planning.
-async fn planning_ended(sink: &EventSink) -> bool {
-    let store = &sink.runtime.inner.store;
-    let Ok(session) = store.get_session(&sink.session_id).await else {
-        return false;
-    };
-    let Some(goal_id) = &session.goal_id else {
-        return false;
-    };
-    store
-        .get_goal(goal_id)
-        .await
-        .is_ok_and(|goal| goal.status() != GoalStatus::Planning)
 }
 
 /// Whether the agent accepts `systemPrompt` on `session/new`, `session/resume`
@@ -8529,7 +8244,6 @@ mod tests {
                 model: "test-model".into(),
                 effort: None,
                 extra_flags: Vec::new(),
-                plan_mode: false,
             };
             let plan = if resume {
                 crate::agents::plan_resume(&ctx, "acp-session-1", "continue").unwrap()
@@ -8781,7 +8495,6 @@ mod tests {
                         effort: None,
                         resume_session_id: None,
                         mcp_servers: vec![],
-                        plan_mode: false,
                         pin_required: false,
                     },
                     repository_id: "repo".into(),
@@ -8907,19 +8620,6 @@ mod tests {
         );
     }
 
-    /// A tool is Ariadne's only as `mcp__<server>__<tool>`, for the server
-    /// the daemon passed (acp-runtime, "Name of an Ariadne tool").
-    #[test]
-    fn an_ariadne_tool_is_named_by_the_server_the_daemon_passed() {
-        use super::names_server_tool as named;
-        assert!(named("ariadne", "mcp__ariadne__create_task"));
-        assert!(!named("ariadne", "mcp__other__create_task"));
-        assert!(!named("ariadne", "mcp__ariadne__create__task"));
-        assert!(!named("ariadne", "mcp__ariadne__"));
-        assert!(!named("ariadne", "mcp__ariadne2__create_task"));
-        assert!(!named("ariadne", "create_task"));
-    }
-
     /// A launch an earlier release retained names no default mode. Its relay
     /// holds a setup without that call, and a reconnect refuses any other.
     #[test]
@@ -8941,7 +8641,6 @@ mod tests {
                 effort: None,
                 resume_session_id: None,
                 mcp_servers: vec![],
-                plan_mode: false,
                 pin_required: false,
             },
             repository_id: String::new(),
@@ -8960,30 +8659,6 @@ mod tests {
         assert!(read(&launch));
         launch.as_object_mut().unwrap().remove("default_mode");
         assert!(!read(&launch));
-    }
-
-    /// A session whose mode before `plan` is unknown goes back to
-    /// `default`, else to the first offered mode that is not `plan`
-    /// (acp-runtime, "Mode after the approval").
-    #[test]
-    fn an_unknown_mode_before_plan_mode_ends_in_default() {
-        let plan = |offered: &[&str]| super::ModeOffer {
-            switch: super::ModeSwitch::SessionMode,
-            before: None,
-            offered: offered.iter().map(|mode| mode.to_string()).collect(),
-            agent_session: "s".into(),
-        };
-        assert_eq!(
-            plan(&["plan", "acceptEdits", "default"])
-                .mode_after()
-                .as_deref(),
-            Some("default")
-        );
-        assert_eq!(
-            plan(&["plan", "acceptEdits"]).mode_after().as_deref(),
-            Some("acceptEdits")
-        );
-        assert_eq!(plan(&["plan"]).mode_after(), None);
     }
 
     #[test]

@@ -124,23 +124,19 @@ fn cause_label(cause: AttentionCause) -> &'static str {
 }
 
 /// The events that can put a row on this list or take one off it: a task's
-/// status or stall flag, a session's attention flag, and a goal appearing or
-/// going. Nothing else redraws it — an agent event moves the daemon, and it is
+/// status or stall flag and a session's attention flag. Nothing else redraws it — an agent event moves the daemon, and it is
 /// the daemon's own write that arrives here as a session update.
 fn relevant(frame: &SseEvent) -> bool {
     matches!(
         frame.event.as_str(),
-        "goal_created"
-            | "goal_updated"
-            | "goal_deleted"
-            | "task_created"
+        "task_created"
             | "task_updated"
             | "task_deleted"
             | "session_created"
             | "session_updated"
             // A repository's forge fetch error is a configuration recovery
-            // item's own evidence, and its removal or a goal's is what
-            // takes a stale one down (`GET /v1/attention`).
+            // item's own evidence, and its removal is what takes a stale one
+            // down (`GET /v1/attention`).
             | "repository_updated"
             | "repository_deleted"
             // A reviewer session's own give-up, set or cleared, is a
@@ -165,8 +161,8 @@ fn prints_a_table(format: Format, view: &View) -> bool {
 
 pub(crate) async fn run(client: &Client, watch: bool, format: Format) -> Result<()> {
     // Before the first request, let alone the first table: a `--columns` this
-    // board does not have is one error, not one per goal — and on a `--watch`
-    // it is an error rather than a cleared screen saying it forever.
+    // board does not have is one error — and on a `--watch` it is an error
+    // rather than a cleared screen saying it forever.
     if prints_a_table(format, view()) {
         check_columns(ROWS, view())?;
     }
@@ -191,8 +187,6 @@ pub(crate) async fn list(client: &Client) -> Result<Listing> {
     let now = chrono::Utc::now();
     let listing = Listing::new(
         &serde_json::json!({
-            // Keep the JSON envelope for existing scripts. Local goal rows are retired.
-            "goals": [],
             "count": attention.items.len(),
             "recovery": &attention.items,
             "complete": attention.complete,
@@ -258,8 +252,8 @@ mod tests {
     }
 
     #[test]
-    fn watch_redraws_on_a_goals_or_a_pull_requests_own_recovery_evidence() {
-        assert!(relevant(&frame("goal_updated")));
+    fn watch_redraws_on_a_tasks_or_a_pull_requests_own_recovery_evidence() {
+        assert!(relevant(&frame("task_updated")));
         assert!(relevant(&frame("pull_requests_changed")));
         assert!(relevant(&frame("attention_changed")));
         assert!(!relevant(&frame("ai_permissions_updated")));

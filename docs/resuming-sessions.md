@@ -1,6 +1,6 @@
 # Resuming a session
 
-Continue a session of a goal, task or PR review with `ariadne attach`.
+Continue a session of a task or PR review with `ariadne attach`.
 
 ## Find the session
 
@@ -11,15 +11,15 @@ ariadne session ls --agent codex-acp --dir /absolute/project/path --search "rate
 ```
 
 The table lists orchestrator, column-agent, reviewer and keeper sessions, newest activity first.
-Its columns include `id`, `title`, `status`, `goal`, `task`, `seat`, `agent`, `model`, `age` and `tokens`.
+Its columns include `id`, `title`, `status`, `task`, `seat`, `agent`, `model`, `age` and `tokens`.
 Add `directory` with `--columns`.
-The title comes from the goal, task or PR review.
+The title comes from the task or PR review.
 
 The default window covers seven days of live sessions.
 Use `--all` to include ended sessions and fetch every page.
 Use `--since` or `--until` to set activity bounds.
 Each accepts RFC 3339 or `YYYY-MM-DD`; dates use UTC day boundaries.
-Use `--goal`, `--task`, `--status`, `--seat` or `--attention` to narrow the results.
+Use `--task`, `--tree`, `--status`, `--seat` or `--attention` to narrow the results.
 `--dir` matches a directory and its descendants; `--search` matches title text without case sensitivity.
 `--limit` defaults to 50, with a maximum of 200.
 Use the printed next-page command to continue with `--cursor`.
@@ -29,13 +29,12 @@ Use the printed next-page command to continue with `--cursor`.
 ```sh
 ariadne attach <session-id>
 ariadne attach <task-id>
-ariadne attach <goal-id>
 ```
 
 An ended session resumes in a new agent process with the same stored conversation.
-It keeps its goal, task and seat.
+It keeps its task and seat.
 If its worktree is gone, the agent uses the repository checkout.
-Reviving a session does not restart a completed goal or change its workflow.
+Reviving a session does not restart a finished task or change its workflow.
 
 The [CLI console](cli.md#connect-to-a-session) shows the transcript and accepts the next prompt.
 The agent keeps working after you disconnect.
@@ -83,7 +82,7 @@ gateway](ai-gateways.md#run-claude-code-on-a-model) starts a new session.
 An agent must support ACP resume or load to reopen its stored conversation.
 Run `ariadne doctor` to inspect its capabilities.
 A session without an internal agent id cannot resume.
-A session of a cancelled goal cannot resume.
+A session of a cancelled task cannot resume.
 
 A resume selects the session's place again and stops any remaining process from its previous place.
 A daemon reconnect keeps a live relay's existing place.

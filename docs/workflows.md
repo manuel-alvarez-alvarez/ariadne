@@ -486,16 +486,14 @@ A task is staffed one agent per column, with `--agent
 STEP[:SKILLS]=MODEL[@EFFORT]`, repeatable:
 
 ```sh
-ariadne task create <goal-id> --title "Add the rate limiter" \
+ariadne task create --title "Add the rate limiter" \
+    --repo ~/projects/api --workflow develop-review-land \
     --agent develop:coding=codex-acp:<model-id> \
     --agent review:code-review=claude-acp:<model-id>@high
 ```
 
-Leaving `:SKILLS` out stages the column's own skills. A goal in planning takes no
-task: its [plan document](how-it-works.md#the-plan-document) staffs each column
-under `### Agents`, and marks a column that nobody staffs as a problem. Once the
-goal is active, every create or edit has to staff every column, or it is refused by the
-column's name. `task update --agent` replaces the whole staffing: an agent
+Leaving `:SKILLS` out stages the column's own skills. Every create or edit has
+to staff every column, or it is refused by the column's name. `task update --agent` replaces the whole staffing: an agent
 already on its column keeps its row, its sessions and its usage; a column
 staffed for the first time gets a new row; a column the edit leaves out
 loses its agent only while nothing names it.

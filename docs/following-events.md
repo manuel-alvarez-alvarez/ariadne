@@ -6,7 +6,7 @@ stream. Ctrl-C ends any of them and leaves the terminal as it found it.
 ```sh
 ariadne events                         # the 200 most recent events, oldest first
 ariadne events -f                      # ...and keep printing as it happens
-ariadne events -f --goal <goal-id>     # one goal's; also --task, --session, --kind
+ariadne events -f --tree <task-id>     # a task and its subtasks; also --task, --session, --kind
 ariadne events -f --format json        # one JSON object per line, for a pipe
 
 ariadne session logs <session-id> -f   # an agent's turns, until it ends
@@ -18,15 +18,14 @@ ariadne daemon logs --service ariadne-cli --level warn
                                         # only that service, at or above that level
 
 ariadne attention --watch              # redrawn whenever something needs you
-ariadne task ls --watch --goal <id>    # redrawn whenever a task moves
-ariadne goal ls --watch                # redrawn whenever a goal moves
+ariadne task ls --watch --tree <id>    # redrawn whenever a task moves
 ariadne session ls --watch --seat agent  # redrawn whenever a session moves
 ariadne pr ls --watch                   # redrawn when tracked requests move
 ```
 
 `ariadne events` opens on the most recent recorded events — the last 200 of
 them, printed oldest first — so `-f` goes on from where that snapshot ends.
-Every filter narrows the snapshot too, `--goal` included.
+Every filter narrows the snapshot too, `--tree` included.
 
 Session and task logs print full transcript blocks. Agent message and thought
 chunks stream as the agent writes them, under one header per item. `--tail`
@@ -56,5 +55,5 @@ A repository with the forge integration on (see [The forge
 integration](forge.md)) also carries `pull_requests_changed`, subject the
 repository's id, whenever its requests move; and `forge_settings_updated`,
 subject "forge tunnel", whenever the webhook tunnel's switch or state
-changes. Neither belongs to a goal or a task, so `--goal` and `--task` leave
+changes. Neither belongs to a task, so `--task` and `--tree` leave
 them out; `--kind` still selects them.

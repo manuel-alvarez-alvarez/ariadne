@@ -27,7 +27,6 @@ use ratatui::backend::CrosstermBackend;
 use tokio::time::{Instant, sleep_until};
 
 use ariadne_api::events::AgentEventDto;
-use ariadne_api::goals::GoalDto;
 use ariadne_api::pull_requests::PullRequestDto;
 use ariadne_api::sessions::{
     AnswerQuestionRequest, ConsoleCancelRequest, ConsoleFilesDto, ConsoleInputRequest,
@@ -103,8 +102,8 @@ async fn session_row(client: &Client, id: &str) -> Option<SessionDto> {
 }
 
 /// The name of the session, which titles the window: as `ariadne session ls`
-/// shows it, the title of the task, the goal or the pull request behind it,
-/// then its seat and step.
+/// shows it, the title of the task or the pull request behind it, then its seat
+/// and step.
 async fn session_name_of(client: &Client, row: &SessionDto) -> String {
     let title = session_title(client, row).await;
     session_name(title.as_deref(), row.seat, row.step.as_deref())
@@ -122,20 +121,15 @@ async fn session_host(client: &Client, row: &SessionDto) -> String {
 
 /// The title `ariadne session ls` shows, found as the daemon finds it: the
 /// pull request's title with its URL where the session has a pull request
-/// the daemon can read, else the task's title, else the goal's.
+/// the daemon can read, else the task's title.
 async fn session_title(client: &Client, row: &SessionDto) -> Option<String> {
     if let Some(id) = &row.pull_request_id
         && let Some(pull) = pull_of(client, id).await
     {
         return Some(format!("{} ({})", pull.title, pull.url));
     }
-    if let Some(id) = &row.task_id
-        && let Some(title) = titled::<TaskDto>(client, "tasks", id, |task| task.title).await
-    {
-        return Some(title);
-    }
-    let id = row.goal_id.as_ref()?;
-    titled::<GoalDto>(client, "goals", id, |goal| goal.title).await
+    let id = row.task_id.as_ref()?;
+    titled::<TaskDto>(client, "tasks", id, |task| task.title).await
 }
 
 async fn pull_of(client: &Client, id: &str) -> Option<PullRequestDto> {
@@ -1189,9 +1183,9 @@ mod tests {
 
     /// A pull request session reads as `ariadne session ls` titles it: the
     /// request's title with its URL, ahead of the task's. A task the daemon
-    /// cannot read falls back to the goal, as the daemon's own lookup does.
+    /// cannot read leaves the seat and the step.
     #[tokio::test]
-    async fn a_pull_request_session_is_named_with_its_url_and_a_lost_task_falls_back_to_its_goal() {
+    async fn a_pull_request_session_is_named_with_its_url_and_a_lost_task_with_its_seat() {
         let pull = json!({
             "id": "p1", "repository_id": "r1", "number": 7,
             "url": "https://forge.test/r/pull/7", "title": "Fix the lint",
@@ -1201,13 +1195,10 @@ mod tests {
             "opened_at": "2026-11-27T10:00:00Z", "updated_at": "2026-11-27T10:00:00Z",
             "role": "author", "dependency_updates": [], "reviews": [], "comments": []
         });
-        let goal = crate::commands::fixtures::goal("g1", "Ship the UI");
-        let router = Router::new()
-            .route(
-                "/v1/pull-requests/p1",
-                get(move || async move { axum::Json(pull) }),
-            )
-            .route("/v1/goals/g1", get(move || async move { axum::Json(goal) }));
+        let router = Router::new().route(
+            "/v1/pull-requests/p1",
+            get(move || async move { axum::Json(pull) }),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -1226,7 +1217,7 @@ mod tests {
             pulled,
             "Fix the lint (https://forge.test/r/pull/7) · keeper"
         );
-        assert_eq!(lost, "Ship the UI · agent · develop");
+        assert_eq!(lost, "agent · develop");
     }
 
     #[test]

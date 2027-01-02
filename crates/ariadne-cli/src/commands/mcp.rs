@@ -52,6 +52,9 @@ impl McpSeat {
     /// the same list, the only ones it ever sees.
     fn tools(&self) -> &'static [&'static str] {
         match self {
+            // The agent of a fan-out step: the tools of its subtasks, and the
+            // two step calls of its own step. It fails no task: it fails its
+            // step.
             McpSeat::Orchestrator => &[
                 "get_task",
                 "create_task",
@@ -59,15 +62,13 @@ impl McpSeat {
                 "list_models",
                 "list_hosts",
                 "list_skills",
-                "read_plan",
-                "write_plan",
-                "set_title",
                 "list_tasks",
                 "retry_task",
                 "cancel_task",
                 "move_task",
                 "switch_session",
-                "complete_goal",
+                "complete_step",
+                "fail_step",
                 "post_to_session",
             ],
             // The current column's agent moves the task with the two step
@@ -124,34 +125,11 @@ impl McpSeat {
     }
 }
 
-/// The tools of the agent of a fan-out step: the task tools of the
-/// orchestrator, and the two step calls of its own step (mcp-tool-surface,
-/// "create_task creates a subtask"). It has no plan call and no goal call,
-/// and it fails no task: it fails its step.
-const TASK_ORCHESTRATOR_TOOLS: &[&str] = &[
-    "get_task",
-    "create_task",
-    "update_task",
-    "list_models",
-    "list_hosts",
-    "list_skills",
-    "list_tasks",
-    "retry_task",
-    "cancel_task",
-    "move_task",
-    "switch_session",
-    "complete_step",
-    "fail_step",
-    "post_to_session",
-];
-
 #[derive(Clone)]
 pub(crate) struct AriadneMcp {
     client: std::sync::Arc<Client>,
     seat: McpSeat,
     session_id: String,
-    /// None for a pull request session, which works for no goal.
-    goal_id: Option<String>,
     task_id: Option<String>,
     /// The request a review session reviews. A column's agent finds the
     /// request its task opened through the daemon instead (workflows).
@@ -171,8 +149,7 @@ pub(crate) struct AriadneMcp {
     /// no skill of the session has one.
     skill_supplements: Option<String>,
     /// Whether the requester of this session is the user
-    /// (`ARIADNE_REQUESTER=user`): the agent of a task with no parent and no
-    /// goal.
+    /// (`ARIADNE_REQUESTER=user`): the agent of a task with no parent.
     user_requester: bool,
     tool_router: ToolRouter<Self>,
 }
@@ -186,19 +163,15 @@ impl AriadneMcp {
             &std::env::var("ARIADNE_SEAT").unwrap_or_default(),
             pull_request_id.is_some(),
         )?;
-        let goal_id = std::env::var("ARIADNE_GOAL_ID").ok();
-        if goal_id.is_none()
-            && pull_request_id.is_none()
-            && std::env::var("ARIADNE_TASK_ID").is_err()
-        {
-            anyhow::bail!("ARIADNE_GOAL_ID not set");
+        let task_id = std::env::var("ARIADNE_TASK_ID").ok();
+        if pull_request_id.is_none() && task_id.is_none() {
+            anyhow::bail!("ARIADNE_TASK_ID not set");
         }
         Ok(Self {
             client: std::sync::Arc::new(Client::from_env().with_session(session_id.clone())),
             seat,
             session_id,
-            goal_id,
-            task_id: std::env::var("ARIADNE_TASK_ID").ok(),
+            task_id,
             pull_request_id,
             explanation_id: std::env::var("ARIADNE_EXPLANATION_ID").ok(),
             found_pull_request_id: Default::default(),
@@ -207,18 +180,6 @@ impl AriadneMcp {
             user_requester: std::env::var("ARIADNE_REQUESTER").is_ok_and(|who| who == "user"),
             tool_router: Self::tool_router(),
         })
-    }
-
-    /// The goal of this session, and a refusal for one that works for none.
-    fn goal(&self) -> Result<&str, McpError> {
-        self.goal_id
-            .as_deref()
-            .ok_or_else(|| McpError::invalid_params("this session works for no goal", None))
-    }
-
-    /// The plan document of this session's goal (plan-documents).
-    fn plan_path(&self) -> Result<String, McpError> {
-        Ok(format!("/v1/goals/{}/plan", self.goal()?))
     }
 
     /// An endpoint under the request this session answers for: the one a
@@ -261,17 +222,7 @@ impl AriadneMcp {
 
     /// Whether this session may call `name`: its seat lists it.
     fn allows(&self, name: &str) -> bool {
-        match self.orchestrates_task() {
-            true => TASK_ORCHESTRATOR_TOOLS.contains(&name),
-            false => self.seat.tools().contains(&name),
-        }
-    }
-
-    /// Whether this session is the agent of a fan-out step: the orchestrator
-    /// of a task, which works for no goal (goal-and-task-lifecycle,
-    /// "Orchestrator of a subtask").
-    pub(super) fn orchestrates_task(&self) -> bool {
-        self.seat == McpSeat::Orchestrator && self.goal_id.is_none() && self.task_id.is_some()
+        self.seat.tools().contains(&name)
     }
 
     /// What this seat owes, from its first read to the call that ends its
@@ -287,9 +238,7 @@ impl AriadneMcp {
         };
         match &self.seat {
             McpSeat::Agent if self.user_requester => user_requester_system_prompt(),
-            McpSeat::Orchestrator if self.orchestrates_task() && !self.user_requester => {
-                subtask_orchestrator_system_prompt()
-            }
+            McpSeat::Orchestrator if !self.user_requester => subtask_orchestrator_system_prompt(),
             seat => seat_text(seat),
         }
     }
@@ -350,18 +299,21 @@ fn to_mcp_err(e: ClientError) -> McpError {
 
 /// A result is compact JSON with no empty field: an object field whose value
 /// is `null`, an empty array or an empty object is left out at every depth,
-/// so a reader finds a field only where it holds something.
+/// so a reader finds a field only where it holds something. A field of a goal
+/// is left out too: no goal exists for an agent.
 fn json_result(mut v: serde_json::Value) -> Result<CallToolResult, McpError> {
-    drop_empty_fields(&mut v);
+    drop_unread_fields(&mut v);
     Ok(CallToolResult::success(vec![ContentBlock::text(
         serde_json::to_string(&v).unwrap_or_else(|_| v.to_string()),
     )]))
 }
 
-fn drop_empty_fields(v: &mut serde_json::Value) {
+fn drop_unread_fields(v: &mut serde_json::Value) {
     match v {
         serde_json::Value::Object(fields) => {
-            fields.values_mut().for_each(drop_empty_fields);
+            fields.remove("goal_id");
+            fields.remove("source_goal");
+            fields.values_mut().for_each(drop_unread_fields);
             fields.retain(|_, field| match field {
                 serde_json::Value::Null => false,
                 serde_json::Value::Array(items) => !items.is_empty(),
@@ -369,7 +321,7 @@ fn drop_empty_fields(v: &mut serde_json::Value) {
                 _ => true,
             });
         }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_empty_fields),
+        serde_json::Value::Array(items) => items.iter_mut().for_each(drop_unread_fields),
         _ => {}
     }
 }
@@ -685,7 +637,6 @@ pub(crate) mod tests {
             explanation_id: (seat == McpSeat::Explainer).then(|| "01EXPLANATION".into()),
             seat,
             session_id: "01SESSION".into(),
-            goal_id: (!pull_request).then(|| "01GOAL".into()),
             task_id: (!pull_request).then(|| "01TASK".into()),
             pull_request_id: pull_request.then(|| "01PR".into()),
             found_pull_request_id: Default::default(),
@@ -697,10 +648,9 @@ pub(crate) mod tests {
     }
 
     /// No tool carries a read-only hint, for any seat (planning-a-goal, "No
-    /// read-only hint"). To skip plan mode's permission request, the hint would
-    /// have to mark tools that change Ariadne's state, such as `create_task`.
-    /// An agent reads its tool list once, so the hint would stay after the plan
-    /// is approved.
+    /// read-only hint"). The hint would have to mark tools that change
+    /// Ariadne's state, such as `create_task`, and an agent reads its tool list
+    /// once.
     #[test]
     fn no_tool_is_listed_read_only() {
         for seat in SEATS {
@@ -734,15 +684,13 @@ pub(crate) mod tests {
                     "list_models",
                     "list_hosts",
                     "list_skills",
-                    "read_plan",
-                    "write_plan",
-                    "set_title",
                     "list_tasks",
                     "retry_task",
                     "cancel_task",
                     "move_task",
                     "switch_session",
-                    "complete_goal",
+                    "complete_step",
+                    "fail_step",
                     "post_to_session",
                 ][..],
             ),
@@ -797,7 +745,6 @@ pub(crate) mod tests {
         /// so a tool added or dropped is a line of this file.
         const EVERY_TOOL: &[&str] = &[
             "cancel_task",
-            "complete_goal",
             "complete_step",
             "create_task",
             "escalate_comment",
@@ -815,7 +762,6 @@ pub(crate) mod tests {
             "move_task",
             "open_pull_request",
             "post_to_session",
-            "read_plan",
             "reply_comment",
             "resolve_thread",
             "retry_task",
@@ -824,7 +770,6 @@ pub(crate) mod tests {
             "submit_review",
             "switch_session",
             "update_task",
-            "write_plan",
         ];
         assert_eq!(distinct_tools(), EVERY_TOOL);
         for gone in [
@@ -1633,15 +1578,10 @@ pub(crate) mod tests {
         use ariadne_store::defaults::{default_skill_document, skill_supplement};
         for seat in SEATS {
             let store = store_seat(&seat);
-            let mut server = server_at(
+            let server = server_at(
                 seat.clone(),
                 Client::resolve(Some("http://127.0.0.1:1"), None),
             );
-            // The orchestrator is the agent of a fan-out step: it works for
-            // no goal, and it lists the two step calls.
-            if seat == McpSeat::Orchestrator {
-                server.goal_id = None;
-            }
             let listed: Vec<String> = server
                 .listed_tools()
                 .into_iter()
@@ -1778,7 +1718,6 @@ pub(crate) mod tests {
             McpSeat::Orchestrator,
             Client::resolve(Some("http://127.0.0.1:1"), None),
         );
-        mcp.goal_id = None;
         for (user_requester, text, requester) in [
             (
                 true,
@@ -1838,10 +1777,13 @@ pub(crate) mod tests {
                 default_system_prompt(ariadne_core::Seat::Explainer),
             ),
         ] {
-            let mcp = server_at(
+            let mut mcp = server_at(
                 seat.clone(),
                 Client::resolve(Some("http://127.0.0.1:1"), None),
             );
+            // The seat text of an orchestrator whose requester is the user;
+            // the other one is in the test of a fan-out step.
+            mcp.user_requester = seat == McpSeat::Orchestrator;
             let instructions = mcp.get_info().instructions.expect("instructions");
             let rules = instructions
                 .find(&session_rules(&seat))

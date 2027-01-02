@@ -1,6 +1,6 @@
 //! One plausible row of each DTO, for the unit tests.
 //!
-//! Every test that renders a goal, a task, a session, a skill or a repository
+//! Every test that renders a task, a session, a skill or a repository
 //! needs a whole DTO to render, and only ever cares about two or three of its
 //! fields. These build the rest once; the caller names what it is
 //! testing with struct-update syntax:
@@ -9,13 +9,12 @@
 //! let stalled = TaskDto { stalled: true, ..fixtures::task("01T", "01G") };
 //! ```
 
-use ariadne_api::goals::GoalDto;
 use ariadne_api::repositories::RepositoryDto;
 use ariadne_api::sessions::SessionDto;
 use ariadne_api::skills::{SkillDto, SkillSeat};
-use ariadne_api::tasks::{TaskAgentDto, TaskDto, TaskRowDto};
+use ariadne_api::tasks::{TaskAgentDto, TaskDto};
 use ariadne_api::workflows::WorkflowDto;
-use ariadne_core::{GoalStatus, PermissionMode, Seat, SessionStatus, TaskStatus};
+use ariadne_core::{PermissionMode, Seat, SessionStatus, TaskStatus};
 
 /// A stamp every fixture is created and updated at, so a rendered row is
 /// reproducible.
@@ -24,35 +23,6 @@ pub(crate) const NOW: &str = "2026-08-18T10:00:00Z";
 /// The workflow every fixture runs on, which is the one Ariadne ships as the
 /// default.
 pub(crate) const WORKFLOW: &str = "develop-review-land";
-
-/// An active goal on the shipped workflow, with no columns of its own: the
-/// caller adds the steps it is testing with struct-update syntax.
-pub(crate) fn goal(id: &str, title: &str) -> GoalDto {
-    GoalDto {
-        title_source: None,
-        workflow: WORKFLOW.into(),
-        steps: Vec::new(),
-        issue_url: None,
-        id: id.into(),
-        title: title.into(),
-        description: String::new(),
-        status: GoalStatus::Active,
-        orchestrated: true,
-        linked: None,
-        model: "stub:test-model".into(),
-        effort: None,
-        repository: repository("01REPO", "/work/repo", "main"),
-        base_branch: "main".into(),
-        usage: Default::default(),
-        created_at: NOW.into(),
-        updated_at: NOW.into(),
-    }
-}
-
-/// [`task`] as `GET /v1/tasks` lists it.
-pub(crate) fn task_row(id: &str, goal_id: &str) -> TaskRowDto {
-    TaskRowDto::of(task(id, goal_id), "")
-}
 
 /// A task in progress, titled after its own id, with one agent staffed on
 /// its `develop` column.

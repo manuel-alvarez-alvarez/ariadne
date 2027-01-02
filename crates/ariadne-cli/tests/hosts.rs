@@ -1165,17 +1165,22 @@ async fn all_forwards_a_stream_before_it_ends() {
     server.abort();
 }
 
-/// A stub daemon for the lists of `--host all`: its sessions, goals, skills
+/// A stub daemon for the lists of `--host all`: its sessions, tasks, skills
 /// and attention, and a barrier that `GET /v1/skills` waits at.
 fn list_daemon(
     sessions: serde_json::Value,
-    goals: serde_json::Value,
+    tasks: Vec<serde_json::Value>,
     attention: serde_json::Value,
     barrier: Arc<tokio::sync::Barrier>,
 ) -> Router {
     Router::new()
         .route("/v1/sessions", get(move || async move { Json(sessions) }))
-        .route("/v1/goals", get(move || async move { Json(goals) }))
+        .route(
+            "/v1/tasks",
+            get(move || async move {
+                Json(json!({"total": tasks.len(), "tasks": tasks, "next_cursor": null}))
+            }),
+        )
         .route("/v1/attention", get(move || async move { Json(attention) }))
         .route(
             "/v1/skills",
@@ -1224,7 +1229,7 @@ async fn all_draws_one_list_of_every_ready_host() {
     let local_app = list_daemon(
         json!({"sessions": [{"id": "s-local", "agent_id": "codex", "title": "Local work"}],
                "next_cursor": null, "total": 4}),
-        json!([]),
+        Vec::new(),
         json!({"complete": true, "items": [{
             "id": "blocked", "producer": "recovery", "reason": "access", "summary": "Sign in",
             "required_action": "Sign in", "since": "2026-11-17T00:00:00Z", "affected": [],
@@ -1239,7 +1244,11 @@ async fn all_draws_one_list_of_every_ready_host() {
                    {"id": "s-build-2", "agent_id": "claude", "title": "More"}
                ],
                "next_cursor": "c2", "total": 8}),
-        json!([{"id": "g-build", "title": "Only on build"}]),
+        vec![json!({
+            "id": "t-build", "title": "Only on build", "status": "in_progress", "branch": "b",
+            "usage": ariadne_api::usage::TokenUsageDto::default(),
+            "created_at": "2026-11-17T00:00:00Z", "updated_at": "2026-11-17T00:00:00Z"
+        })],
         json!({"complete": false, "items": []}),
         barrier,
     );
@@ -1284,16 +1293,16 @@ async fn all_draws_one_list_of_every_ready_host() {
     assert_eq!(stdout, "s-local\ns-build-with-a-long-id\ns-build-2\n");
 
     // A host that lacks the ID of a filter adds no rows and no warning.
-    let (code, stdout, stderr) = run_all(&endpoint, &["session", "ls", "--goal", "g-build"]).await;
+    let (code, stdout, stderr) = run_all(&endpoint, &["session", "ls", "--tree", "t-build"]).await;
     assert_eq!(code, 0, "{stderr}");
     assert!(!stdout.contains("local "), "{stdout}");
     assert!(!stderr.contains("local"), "{stderr}");
-    let (code, _, stderr) = run_all(&endpoint, &["session", "ls", "--goal", "g-none"]).await;
+    let (code, _, stderr) = run_all(&endpoint, &["session", "ls", "--tree", "t-none"]).await;
     assert_eq!(code, 4, "{stderr}");
     // A whole ID is checked on each host too, so an absent one is not found.
     for args in [
-        ["task", "ls", "--goal", "01m15jmta93b130wka2qdn2p1x"],
-        ["session", "ls", "--goal", "01m15jmta93b130wka2qdn2p1x"],
+        ["task", "ls", "--tree", "01m15jmta93b130wka2qdn2p1x"],
+        ["session", "ls", "--tree", "01m15jmta93b130wka2qdn2p1x"],
     ] {
         let (code, _, stderr) = run_all(&endpoint, &args).await;
         assert_eq!(code, 4, "{args:?}: {stderr}");
@@ -1343,7 +1352,7 @@ async fn all_with_local_alone_keeps_the_host_column_and_field() {
     let registry = json!([host("local", "ready", Some(&endpoint))]);
     let app = list_daemon(
         json!({"sessions": [{"id": "s-local", "agent_id": "codex"}], "next_cursor": null, "total": 1}),
-        json!([]),
+        Vec::new(),
         json!({"complete": true, "items": []}),
         Arc::new(tokio::sync::Barrier::new(1)),
     )
@@ -2093,7 +2102,7 @@ async fn watched_snapshot_failure_warns_once_and_stops_reading_that_host() {
     assert_eq!(requests.load(Ordering::SeqCst), 1);
 }
 
-/// A daemon that has the one task `id` among its sessions, tasks and goals.
+/// A daemon that has the one task `id` among its sessions and tasks.
 fn task_daemon(id: &'static str) -> Router {
     Router::new()
         .route(
@@ -2104,7 +2113,6 @@ fn task_daemon(id: &'static str) -> Router {
             "/v1/tasks",
             get(move || async move { Json(json!({"tasks": [{"id": id, "title": "work"}], "next_cursor": null, "total": 1})) }),
         )
-        .route("/v1/goals", get(|| async { Json(json!([])) }))
         .route(
             "/v1/tasks/{id}",
             get(move || async move { Json(json!({"id": id, "title": "work"})) }),

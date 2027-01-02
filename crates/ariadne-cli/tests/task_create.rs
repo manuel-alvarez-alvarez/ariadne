@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 const REPO: &str = "01JREPO0000000000000000000";
 /// A repository whose default workflow is `specification`.
 const SPECIFIED: &str = "01JSPEC0000000000000000000";
-const GOAL: &str = "01jg0a10000000000000000000";
 const PARENT: &str = "01jparent00000000000000000";
 const SIBLING: &str = "01js1b1ng00000000000000000";
 const CHILD: &str = "01jch1d0000000000000000000";
@@ -128,15 +127,6 @@ async fn daemon() -> (String, Seen, tokio::task::JoinHandle<()>) {
         .route(
             "/v1/tasks/{id}",
             get(|Path(id): Path<String>| async move { Json(task_of(&id)) }),
-        )
-        .route(
-            &format!("/v1/goals/{GOAL}/tasks"),
-            post(
-                |State(seen): State<Seen>, Json(body): Json<Value>| async move {
-                    seen.lock().unwrap().push(("POST goal tasks".into(), body));
-                    Json(task())
-                },
-            ),
         )
         .route(
             "/v1/repositories",
@@ -447,7 +437,7 @@ async fn the_local_host_sends_no_host_in_the_body() {
 }
 
 #[tokio::test]
-async fn a_goal_less_task_sends_its_base() {
+async fn a_task_sends_its_base() {
     let (endpoint, seen, server) = daemon().await;
     let line = [
         "task",
@@ -471,79 +461,6 @@ async fn a_goal_less_task_sends_its_base() {
     assert_eq!(code, Some(0), "{stderr}");
     let sent = body(&seen, "POST /v1/tasks");
     assert!(sent.get("base_branch").is_none(), "{sent}");
-}
-
-#[tokio::test]
-async fn a_goal_task_takes_no_base_flag() {
-    let (endpoint, seen, server) = daemon().await;
-    let (code, _, stderr) = ariadne(
-        &endpoint,
-        &[
-            "task",
-            "create",
-            GOAL,
-            "--title",
-            "x",
-            "--agent",
-            "develop=codex-acp:o3",
-            "--base",
-            "feature/search",
-        ],
-    )
-    .await;
-    server.abort();
-    assert_eq!(code, Some(2), "{stderr}");
-    assert!(
-        stderr.contains("a task of a goal uses the base of its goal"),
-        "{stderr}"
-    );
-    assert!(
-        seen.lock().unwrap().is_empty(),
-        "nothing reached the daemon"
-    );
-}
-
-#[tokio::test]
-async fn ls_refuses_a_goal_together_with_no_goal() {
-    let (endpoint, seen, server) = daemon().await;
-    let (code, _, stderr) = ariadne(&endpoint, &["task", "ls", "--goal", GOAL, "--no-goal"]).await;
-    server.abort();
-    assert_eq!(code, Some(2), "{stderr}");
-    assert!(stderr.contains("--no-goal"), "{stderr}");
-    assert!(seen.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_task_in_a_goal_is_created_as_before() {
-    let (endpoint, seen, server) = daemon().await;
-    let (code, _, stderr) = ariadne(
-        &endpoint,
-        &[
-            "task",
-            "create",
-            GOAL,
-            "--title",
-            "x",
-            "--agent",
-            "develop=codex-acp:o3",
-        ],
-    )
-    .await;
-    server.abort();
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(
-        body(&seen, "POST goal tasks")["agents"][0]["step"],
-        "develop"
-    );
-}
-
-#[tokio::test]
-async fn ls_no_goal_asks_for_the_goal_less_tasks() {
-    let (endpoint, seen, server) = daemon().await;
-    let (code, _, stderr) = ariadne(&endpoint, &["task", "ls", "--no-goal"]).await;
-    server.abort();
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_eq!(body(&seen, "GET /v1/tasks")["no_goal"], "true");
 }
 
 #[tokio::test]
@@ -641,17 +558,20 @@ async fn a_subtask_refuses_what_its_parent_gives() {
         assert_eq!(code, Some(2), "{line:?}: {stderr}");
         assert!(stderr.contains(reason), "{line:?}: {stderr}");
     }
-    // A goal has no subtask, and a step needs its parent.
-    for line in [
-        &["task", "create", GOAL, "--parent", PARENT, "--title", "x"][..],
-        &["task", "create", "--parent-step", "plan", "--title", "x"][..],
-    ] {
-        let mut line = line.to_vec();
-        line.extend(["--agent", "develop=codex-acp:o3"]);
-        let (code, _, stderr) = ariadne(&endpoint, &line).await;
-        assert_eq!(code, Some(2), "{line:?}: {stderr}");
-        assert!(stderr.contains("--parent"), "{line:?}: {stderr}");
-    }
+    // A step needs its parent.
+    let line = [
+        "task",
+        "create",
+        "--parent-step",
+        "plan",
+        "--title",
+        "x",
+        "--agent",
+        "develop=codex-acp:o3",
+    ];
+    let (code, _, stderr) = ariadne(&endpoint, &line).await;
+    assert_eq!(code, Some(2), "{line:?}: {stderr}");
+    assert!(stderr.contains("--parent"), "{line:?}: {stderr}");
     server.abort();
     assert!(
         seen.lock().unwrap().is_empty(),

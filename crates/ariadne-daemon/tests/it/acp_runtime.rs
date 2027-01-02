@@ -12,11 +12,11 @@ use crate::common;
 use serde_json::{Value, json};
 
 use ariadne_api::events::AgentEventDto;
-use ariadne_core::SessionStatus;
+use ariadne_core::{AttentionReason, PermissionMode, SessionStatus};
 use ariadne_store::{AgentPin, EventFilter};
 
 use common::acp::{
-    StubAcpAgent, discovery_accepted, discovery_settled, pid_is_alive, registry_home,
+    StubAcpAgent, discovery_accepted, discovery_settled, option, pid_is_alive, registry_home,
     registry_home_as, script, stub_acp_agent,
 };
 use common::{Cast, Harness, TIMEOUT, eventually, eventually_some, harness, probe, sh};
@@ -932,6 +932,97 @@ async fn a_scheduler_nudge_arrives_at_the_stub_agent_as_a_prompt() {
 }
 
 /// The four agents Ariadne supports, as registry ids.
+/// A stub that runs in `default` and offers a `plan` mode too, whose first
+/// turn asks for `ExitPlanMode`.
+fn offers_plan_mode() -> Value {
+    let mut mode = option("mode", "mode", "default");
+    mode["options"] = json!([
+        {"value": "default", "name": "default"},
+        {"value": "plan", "name": "plan"},
+    ]);
+    let mut scripted = script();
+    scripted["stored_sessions"] = json!(["stub-session"]);
+    scripted["config_options"]
+        .as_array_mut()
+        .unwrap()
+        .push(mode);
+    scripted["prompts"] = json!([{
+        "permission": {
+            "toolCall": {
+                "toolCallId": "call-exit",
+                "title": "Ready to code?",
+                "_meta": {"claudeCode": {"toolName": "ExitPlanMode"}},
+            },
+            "options": [
+                {"optionId": "exit-plan-default", "name": "Yes", "kind": "allow_once"},
+                {"optionId": "reject", "name": "No", "kind": "reject_once"},
+            ],
+        },
+        "stop_reason": "end_turn",
+    }]);
+    scripted
+}
+
+/// No agent works in a plan mode: each one runs in the permission mode of its
+/// repository, which answers `ExitPlanMode` as any other tool (acp-runtime,
+/// "Permission mode by repository", "Permission mode of every tool").
+#[tokio::test]
+async fn each_agent_starts_in_the_mode_of_its_repository() {
+    for mode in [PermissionMode::Auto, PermissionMode::Ask] {
+        let h = harness().await;
+        h.git_repo("repo");
+        h.agent.reprogram(offers_plan_mode());
+        h.agent.clear_messages();
+        let cast = h.cast().await;
+        h.set_permission_mode(&cast.repo, mode).await;
+
+        let orchestrator = h.launcher.spawn_orchestrator(&cast.goal.id).await.unwrap();
+        let agent = h.start_agent(&cast.task, "develop").await;
+
+        for session in [&orchestrator, &agent] {
+            if mode == PermissionMode::Ask {
+                eventually(TIMEOUT, "the request to wait for the user", || async {
+                    h.attention(session).await == Some(AttentionReason::WaitingPermission)
+                })
+                .await;
+            } else {
+                eventually(TIMEOUT, "the first turn to end", || async {
+                    h.session_status(session).await == SessionStatus::Idle
+                })
+                .await;
+            }
+            let events: Vec<AgentEventDto> =
+                h.get(&format!("/v1/events?session={}", session.id)).await;
+            assert!(
+                events
+                    .iter()
+                    .all(|event| event.payload["decided_by"] != "plan"),
+                "{mode:?}"
+            );
+        }
+
+        if mode == PermissionMode::Auto {
+            h.launcher.kill_session(&orchestrator.id).await.unwrap();
+            h.launcher
+                .revive_session(&orchestrator.id, Some("carry on"))
+                .await
+                .unwrap();
+            eventually(TIMEOUT, "the resumed turn", || async {
+                h.agent.calls_of("session/prompt").len() == 3
+            })
+            .await;
+        }
+        let modes: Vec<Value> = h
+            .agent
+            .calls_of("session/set_config_option")
+            .into_iter()
+            .filter(|call| call["configId"] == "mode")
+            .collect();
+        assert!(modes.is_empty(), "{mode:?}: {modes:?}");
+        assert!(h.agent.calls_of("session/set_mode").is_empty(), "{mode:?}");
+    }
+}
+
 const SUPPORTED_AGENTS: [&str; 4] = ["claude-acp", "codex-acp", "opencode", "opencode-v2"];
 
 /// What a launch of `agent_id` told its agent: the ariadne MCP server with

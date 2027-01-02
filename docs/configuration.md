@@ -604,8 +604,8 @@ later price does not change a stored cost. See
 
 Ariadne shows the cost in USD beside the tokens, such as `$1.42`:
 
-- in the `tokens` column of `ariadne goal ls`, `task ls` and `session ls`;
-- in the usage block of `ariadne goal inspect`, `task inspect` and
+- in the `tokens` column of `ariadne task ls` and `session ls`;
+- in the usage block of `ariadne task inspect` and
   `session inspect`, whose JSON output carries `usage.cost_usd`;
 - in the status row of the console;
 - on the goal line, the task row, the task card, the goal and task panels and

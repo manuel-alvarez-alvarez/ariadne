@@ -556,3 +556,138 @@ async fn a_step_flag_opens_a_member() {
         );
     }
 }
+
+/// `task attach` opens the agent of the current step of the task: the one that
+/// asks, and the one that waits for its subtasks, revived where it is gone.
+#[tokio::test]
+async fn a_task_opens_the_agent_that_asks() {
+    const TASK: &str = "01m00000000000000000000010";
+    const ASKING: &str = "01m00000000000000000000030";
+    const OTHER: &str = "01m00000000000000000000031";
+
+    #[derive(Clone)]
+    struct Waits {
+        step: &'static str,
+        seat: &'static str,
+        status: &'static str,
+        resumed: Arc<Mutex<Vec<String>>>,
+        opened: Arc<Mutex<Vec<String>>>,
+    }
+
+    async fn task(State(stub): State<Waits>, Path(id): Path<String>) -> Json<Value> {
+        let column =
+            |id: &str| json!({"id": id, "title": id, "description": "", "skills": [], "ranks": []});
+        let agent = |step: &str, session: &str| {
+            json!({"id": format!("agent-{step}"), "step": step, "skills": [],
+                   "model": "codex-acp:model", "effort": null, "session_id": session})
+        };
+        Json(json!({
+            "id": id, "goal_id": null, "repo_id": "r", "title": "t", "description": "",
+            "status": "in_progress", "step": stub.step, "workflow": "checked",
+            "steps": [column(stub.step), column("build")],
+            "agents": [agent(stub.step, ASKING), agent("build", OTHER)],
+            "depends_on": [], "branch": "b", "worktree_path": null, "stalled": false,
+            "merge_commit": null, "pr_url": null, "reason": null,
+            "usage": serde_json::to_value(ariadne_api::tasks::TaskUsageDto::default()).unwrap(),
+            "created_at": "2026-12-31T00:00:00Z", "updated_at": "2026-12-31T00:00:00Z",
+            "host": "local", "host_unreachable": false
+        }))
+    }
+
+    async fn sessions(State(stub): State<Waits>) -> Json<Value> {
+        let session = |id: &str, step: &str, seat: &str, status: &str| {
+            let mut session = session_json(id, status);
+            session["task_id"] = TASK.into();
+            session["task_agent_id"] = format!("agent-{step}").into();
+            session["seat"] = seat.into();
+            session
+        };
+        // The session of the other step is listed first.
+        let listed = [
+            session(OTHER, "build", "agent", "idle"),
+            session(ASKING, stub.step, stub.seat, stub.status),
+        ];
+        Json(json!({"sessions": listed, "next_cursor": null, "total": 2,
+                    "unreachable_hosts": []}))
+    }
+
+    async fn session(
+        State(stub): State<Waits>,
+        Path(id): Path<String>,
+    ) -> Result<Json<Value>, StatusCode> {
+        match id == TASK {
+            true => Err(StatusCode::NOT_FOUND),
+            false => Ok(Json(session_json(&id, stub.status))),
+        }
+    }
+
+    async fn resume(State(stub): State<Waits>, Path(id): Path<String>) -> Json<Value> {
+        stub.resumed.lock().unwrap().push(id.clone());
+        Json(session_json(&id, "running"))
+    }
+
+    async fn kill(Path(id): Path<String>) -> Json<Value> {
+        Json(session_json(&id, "exited"))
+    }
+
+    async fn opened(
+        State(stub): State<Waits>,
+        Path(id): Path<String>,
+    ) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+        stub.opened.lock().unwrap().push(id);
+        let opening = Event::default()
+            .event("snapshot")
+            .data(serde_json::to_string(&snapshot_json()).unwrap());
+        Sse::new(stream::once(async move { Ok(opening) }).chain(stream::pending()))
+    }
+
+    for (step, seat, status) in [
+        // A question of the step that writes the specification.
+        ("specify", "agent", "idle"),
+        // A wait for the subtasks: the agent of the step plans them.
+        ("plan", "orchestrator", "idle"),
+        ("plan", "orchestrator", "exited"),
+    ] {
+        let stub = Waits {
+            step,
+            seat,
+            status,
+            resumed: Arc::default(),
+            opened: Arc::default(),
+        };
+        let app = Router::new()
+            .route("/v1/tasks/{id}", get(task))
+            .route("/v1/sessions", get(sessions))
+            .route("/v1/sessions/{id}", get(session))
+            .route("/v1/sessions/{id}/resume", post(resume))
+            .route("/v1/sessions/{id}/kill", post(kill))
+            .route("/v1/sessions/{id}/trajectory/stream", get(opened))
+            .route("/v1/sessions/{id}/trajectory", get(trajectory))
+            .with_state(stub.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let output = Command::new(env!("CARGO_BIN_EXE_ariadne"))
+            .args(["--endpoint", &format!("http://{address}")])
+            .args(["task", "attach", TASK])
+            .env("ARIADNE_TELEMETRY", "off")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .unwrap();
+        server.abort();
+        assert_eq!(
+            *stub.opened.lock().unwrap(),
+            [ASKING],
+            "{step}, {status}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let revived: &[&str] = match status {
+            "exited" => &[ASKING],
+            _ => &[],
+        };
+        assert_eq!(*stub.resumed.lock().unwrap(), revived, "{step}, {status}");
+    }
+}

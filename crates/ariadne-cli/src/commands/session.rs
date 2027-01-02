@@ -10,7 +10,6 @@ use ariadne_api::sessions::{
     ConsoleInputRequest, SessionDto, SessionEntryDto, SessionPageDto, SessionPageQuery,
     SwitchSessionRequest,
 };
-use ariadne_api::stream::EventStreamQuery;
 use ariadne_api::tasks::TaskDto;
 use ariadne_client::{Client, SseEvent};
 use ariadne_core::models::agent_of;
@@ -35,7 +34,6 @@ const LS: &[Column] = &[
     col("id", UNCAPPED).id(),
     col("title", 40).title(),
     col("status", UNCAPPED).status(),
-    col("goal", UNCAPPED).id().rank(6),
     col("task", UNCAPPED).id().rank(5),
     col("seat", UNCAPPED).rank(4),
     col("agent", UNCAPPED).rank(3),
@@ -48,7 +46,6 @@ const LS_WITH_DIRECTORY: &[Column] = &[
     col("id", UNCAPPED).id(),
     col("title", 40).title(),
     col("status", UNCAPPED).status(),
-    col("goal", UNCAPPED).id().rank(6),
     col("task", UNCAPPED).id().rank(5),
     col("seat", UNCAPPED).rank(4),
     col("agent", UNCAPPED).rank(3),
@@ -101,9 +98,6 @@ pub(crate) enum SessionCommand {
         /// Filter by a task and each subtask below it
         #[arg(long, conflicts_with = "task", add = clap_complete::engine::ArgValueCandidates::new(crate::complete::task_ids))]
         tree: Option<String>,
-        /// Filter by goal id
-        #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::goal_ids))]
-        goal: Option<String>,
         /// Filter by pull request id
         #[arg(long)]
         pull_request: Option<String>,
@@ -226,7 +220,6 @@ pub(crate) async fn run(client: &Client, cmd: SessionCommand, format: Format) ->
             agent,
             task,
             tree,
-            goal,
             pull_request,
             statuses,
             seat,
@@ -247,7 +240,6 @@ pub(crate) async fn run(client: &Client, cmd: SessionCommand, format: Format) ->
                     agent,
                     task,
                     tree,
-                    goal,
                     pull_request,
                     statuses,
                     seat,
@@ -390,7 +382,6 @@ struct ListOptions {
     task: Option<String>,
     /// A task and each subtask below it.
     tree: Option<String>,
-    goal: Option<String>,
     pull_request: Option<String>,
     statuses: Vec<SessionStatus>,
     seat: Option<Seat>,
@@ -433,7 +424,6 @@ fn sessions_path(options: &ListOptions, cursor: Option<&str>) -> Result<String> 
         "/v1/sessions",
         &SessionPageQuery {
             agent: options.agent.clone(),
-            goal: options.goal.clone(),
             task: options.task.clone(),
             tree: options.tree.clone(),
             pull_request: options.pull_request.clone(),
@@ -449,6 +439,7 @@ fn sessions_path(options: &ListOptions, cursor: Option<&str>) -> Result<String> 
             cursor: cursor
                 .map(str::to_string)
                 .or_else(|| options.cursor.clone()),
+            ..Default::default()
         },
     )
 }
@@ -498,7 +489,6 @@ fn next_session_note(page: &SessionPageDto, options: &ListOptions) -> Option<Not
 fn next_session_command(options: &ListOptions, cursor: &str) -> String {
     let mut args = vec!["ariadne".to_string(), "session".into(), "ls".into()];
     push_option(&mut args, "--agent", options.agent.as_deref());
-    push_option(&mut args, "--goal", options.goal.as_deref());
     push_option(&mut args, "--task", options.task.as_deref());
     push_option(&mut args, "--tree", options.tree.as_deref());
     push_option(&mut args, "--pull-request", options.pull_request.as_deref());
@@ -551,7 +541,6 @@ fn session_row(
         session
             .status
             .map_or_else(String::new, |status| status.as_str().into()),
-        session.goal_id.clone().unwrap_or_default(),
         session.task_id.clone().unwrap_or_default(),
         seat_text(
             session.seat,
@@ -669,37 +658,20 @@ fn session_path(id: &str) -> String {
     format!("/v1/sessions/{id}")
 }
 
-/// The events that change what `session ls` shows. A goal going takes its
+/// The events that change what `session ls` shows. A task going takes its
 /// sessions with it, which no `session_*` event says.
 fn relevant(frame: &SseEvent) -> bool {
     matches!(
         frame.event.as_str(),
-        "session_created" | "session_updated" | "goal_deleted" | "task_deleted"
+        "session_created" | "session_updated" | "task_deleted"
     )
 }
 
-/// Where a `session ls --watch` subscribes: scoped to the goal alone, never
-/// to the task, even though `session ls` itself also takes `--task`.
-///
-/// `BusEvent::matches` in the daemon requires a task id to equal the
-/// filter's, and `goal_deleted` carries none — so a stream asked for one
-/// task would never hear that the goal it belongs to, and so the task and
-/// its sessions, is gone. The goal alone still keeps a watch from being
-/// woken by every other goal in the system; narrowing to the one task is
-/// `render`'s job, on what the stream only signalled had changed.
-fn watch_path(goal: Option<&str>) -> Result<String> {
-    query_path(
-        "/v1/events/stream",
-        &EventStreamQuery {
-            goal: goal.map(str::to_string),
-            task: None,
-            source: None,
-            ..Default::default()
-        },
-    )
-}
+/// Where a `session ls --watch` subscribes: every event. A stream of one task
+/// has no event of a task that goes with another one, such as a subtask.
+const WATCH_PATH: &str = "/v1/events/stream";
 
-/// `session ls`, as one host answers it: the goal and task the caller typed,
+/// `session ls`, as one host answers it: the task and tree the caller typed,
 /// resolved on that host, and the page under them.
 pub(crate) async fn list(
     client: &Client,
@@ -710,7 +682,6 @@ pub(crate) async fn list(
         agent,
         task,
         tree,
-        goal,
         pull_request,
         statuses,
         seat,
@@ -731,7 +702,6 @@ pub(crate) async fn list(
         agent: agent.clone(),
         task: task.clone(),
         tree: tree.clone(),
-        goal: goal.clone(),
         pull_request: pull_request.clone(),
         statuses: statuses.clone(),
         seat: *seat,
@@ -748,16 +718,13 @@ pub(crate) async fn list(
     page_listing(client, &options, format).await
 }
 
-/// The goal, the task and the tree of `options`, as full ids on `client`.
+/// The task and the tree of `options`, as full ids on `client`.
 async fn resolve_scope(client: &Client, options: &mut ListOptions) -> Result<()> {
-    if let Some(goal) = &options.goal {
-        options.goal = Some(resolve::id(client, Kind::Goal, goal).await?);
-    }
     if let Some(task) = &options.task {
         options.task = Some(resolve::id(client, Kind::Task, task).await?);
     }
     if let Some(tree) = &options.tree {
-        options.tree = Some(resolve::id(client, Kind::Task, tree).await?);
+        options.tree = Some(resolve::above(client, tree).await?);
     }
     Ok(())
 }
@@ -766,13 +733,12 @@ async fn resolve_scope(client: &Client, options: &mut ListOptions) -> Result<()>
 /// every time a session changes.
 async fn ls(client: &Client, mut options: ListOptions, watch: bool, format: Format) -> Result<()> {
     // Resolved once rather than per redraw: what the caller typed names the
-    // same goal and task every time round, and a watch is not a new question.
+    // same task every time round, and a watch is not a new question.
     resolve_scope(client, &mut options).await?;
     if !watch {
         return render_page(client, &options, format).await;
     }
-    let path = watch_path(options.goal.as_deref())?;
-    follow::watch(client, &path, relevant, async || {
+    follow::watch(client, WATCH_PATH, relevant, async || {
         render_page(client, &options, format).await
     })
     .await
@@ -790,7 +756,6 @@ fn attention_label(reason: Option<AttentionReason>) -> String {
 fn inspect_pairs(s: &SessionDto) -> Vec<(&'static str, Kv)> {
     let mut pairs = vec![
         ("id", Kv::id(s.id.clone())),
-        ("goal", Kv::id(dash(s.goal_id.as_deref()))),
         ("task", Kv::id(dash(s.task_id.as_deref()))),
         ("pull request", Kv::id(dash(s.pull_request_id.as_deref()))),
         ("seat", seat_label(s).into()),
@@ -859,14 +824,7 @@ fn what_for(s: &SessionDto) -> String {
     }
     match &s.task_id {
         Some(task) => format!("{} on task {}", seat_label(s), short_id(task)),
-        None => format!(
-            "{} of goal {}",
-            seat_label(s),
-            s.goal_id
-                .as_deref()
-                .map(short_id)
-                .unwrap_or_else(|| "-".into())
-        ),
+        None => seat_label(s),
     }
 }
 
@@ -892,7 +850,6 @@ mod tests {
             agent: None,
             task: None,
             tree: None,
-            goal: None,
             pull_request: None,
             statuses: Vec::new(),
             seat: None,
@@ -958,7 +915,6 @@ mod tests {
     fn every_session_flag_reaches_its_query_parameter() {
         let options = ListOptions {
             agent: Some("codex-acp".into()),
-            goal: Some("01GOAL".into()),
             task: Some("01TASK".into()),
             tree: None,
             pull_request: Some("01PR".into()),
@@ -976,7 +932,7 @@ mod tests {
         };
         assert_eq!(
             sessions_path(&options, None).unwrap(),
-            "/v1/sessions?agent=codex-acp&goal=01GOAL&task=01TASK&pull_request=01PR&status=idle&seat=agent&attention=true&dir=%2Fwork%2Fapi&since=2026-09-01T00%3A00%3A00Z&until=2026-09-12T12%3A30%3A00%2B02%3A00&q=rate+limit&limit=25&cursor=next%2Fpage"
+            "/v1/sessions?agent=codex-acp&task=01TASK&pull_request=01PR&status=idle&seat=agent&attention=true&dir=%2Fwork%2Fapi&since=2026-09-01T00%3A00%3A00Z&until=2026-09-12T12%3A30%3A00%2B02%3A00&q=rate+limit&limit=25&cursor=next%2Fpage"
         );
     }
 
@@ -1242,9 +1198,9 @@ mod tests {
             &HashMap::new(),
         );
 
-        assert_eq!(row[6], "codex-acp");
-        assert_eq!(row[7], "codex-acp:model");
-        assert_eq!(row[9], "↑0 0.0% ↓0");
+        assert_eq!(row[5], "codex-acp");
+        assert_eq!(row[6], "codex-acp:model");
+        assert_eq!(row[8], "↑0 0.0% ↓0");
     }
 
     #[test]
@@ -1254,7 +1210,7 @@ mod tests {
         session.task_agent_id = Some("01DEVELOP".into());
         let steps = HashMap::from([("01DEVELOP".to_string(), "develop".to_string())]);
         let row = session_row(&session, chrono::Utc::now(), &steps);
-        assert_eq!(row[5], "agent · develop");
+        assert_eq!(row[4], "agent · develop");
     }
 
     #[test]
@@ -1263,7 +1219,7 @@ mod tests {
         session.seat = Some(Seat::Orchestrator);
         session.task_agent_id = None;
         let row = session_row(&session, chrono::Utc::now(), &HashMap::new());
-        assert_eq!(row[5], "orchestrator");
+        assert_eq!(row[4], "orchestrator");
     }
 
     #[test]
@@ -1303,15 +1259,6 @@ mod tests {
     }
 
     #[test]
-    fn the_watch_stream_is_scoped_to_the_goal_alone_never_the_task() {
-        assert_eq!(watch_path(None).unwrap(), "/v1/events/stream");
-        assert_eq!(
-            watch_path(Some("01GOAL")).unwrap(),
-            "/v1/events/stream?goal=01GOAL"
-        );
-    }
-
-    #[test]
     fn an_agent_seat_with_a_step_names_the_step_beside_it() {
         let s = session("01SESS", "01GOAL", Some("01TASK"));
         let block = kv_block(&inspect_pairs(&s), &View::plain());
@@ -1332,7 +1279,7 @@ mod tests {
             line.split_whitespace().collect::<Vec<_>>(),
             ["seat", "orchestrator"]
         );
-        assert_eq!(what_for(&s), "orchestrator of goal 01GOAL");
+        assert_eq!(what_for(&s), "orchestrator");
     }
 
     #[test]

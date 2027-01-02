@@ -988,9 +988,9 @@ async fn the_orchestration_supplement_has_the_calls_in_order() {
 }
 
 /// The orchestrator seat text names no plan mode and no plan document, and no
-/// agent of `specification` is launched in plan mode or told of a plan
-/// document (prompts-and-simplified-technical-english, "Orchestrator seat
-/// text"; planning-a-goal, "No plan mode and no plan document").
+/// agent of `specification` is told of a plan document
+/// (prompts-and-simplified-technical-english, "Orchestrator seat text";
+/// planning-a-goal, "No plan document and no plan mode").
 #[tokio::test]
 async fn the_orchestrator_seat_text_has_no_plan() {
     use ariadne_store::defaults::{default_system_prompt, skill_supplement};
@@ -1021,8 +1021,8 @@ async fn the_orchestrator_seat_text_has_no_plan() {
         assert!(!text.to_lowercase().contains("the plan"), "{text}");
     }
 
-    // The four agents of one task: each launch is out of plan mode, and each
-    // text that reached an agent names none of the plan words.
+    // The four agents of one task: each text that reached an agent names none
+    // of the plan words.
     let f = crate::specification_flow::flow().await;
     let (specify, plan) = f.planning().await;
     f.h.complete_step(&f.task, &plan, "No subtask is open.")
@@ -1033,8 +1033,6 @@ async fn the_orchestrator_seat_text_has_no_plan() {
     assert!(sessions.iter().any(|session| session.id == specify.id));
     assert!(sessions.iter().any(|session| session.id == validate.id));
     for session in &sessions {
-        let launch = f.h.launch_file(&session.id).expect("a launch file");
-        assert!(!launch.plan_mode, "{:?} is in plan mode", session.seat());
         let told = f.h.told(&session.id);
         for word in plan_words {
             assert!(!told.contains(word), "{word}: {told}");
@@ -1103,4 +1101,61 @@ async fn a_member_briefing_names_its_own_part() {
             .contains("continue \"Add host notes\" at Review code.")
     })
     .await;
+}
+
+/// No text that Ariadne gives to an agent names a goal or a plan document: the
+/// seat texts, the supplements, the skills, the workflows and the prompts
+/// (planning-a-goal, "No plan document and no plan mode"). The three prompts
+/// that brief the orchestrator of a task from a goal stay out: they go with
+/// the goal engine.
+#[test]
+fn no_text_of_an_agent_names_a_goal() {
+    use ariadne_store::defaults::{
+        BUILTIN_SKILLS, BUILTIN_WORKFLOWS, default_system_prompt, skill_supplement,
+        subtask_orchestrator_system_prompt, user_requester_system_prompt,
+    };
+
+    let mut texts: Vec<(String, &str)> = vec![
+        (
+            "the orchestrator of a subtask".into(),
+            subtask_orchestrator_system_prompt(),
+        ),
+        (
+            "the agent of the user".into(),
+            user_requester_system_prompt(),
+        ),
+    ];
+    for seat in Seat::ALL {
+        texts.push((format!("the {seat:?} seat"), default_system_prompt(seat)));
+        for skill in &BUILTIN_SKILLS {
+            if let Some(text) = skill_supplement(skill.name, seat) {
+                texts.push((format!("{} for {seat:?}", skill.name), text));
+            }
+        }
+    }
+    for skill in &BUILTIN_SKILLS {
+        texts.push((format!("the skill {}", skill.name), skill.document));
+    }
+    for workflow in &BUILTIN_WORKFLOWS {
+        texts.push((format!("the workflow {}", workflow.name), workflow.document));
+    }
+    let of_a_goal = [
+        PromptKind::OrchestratorBriefing,
+        PromptKind::OrchestratorResume,
+        PromptKind::GoalAttention,
+    ];
+    for kind in PromptKind::ALL {
+        if !of_a_goal.contains(&kind) {
+            texts.push((format!("the {kind:?} prompt"), default_prompt_text(kind)));
+        }
+    }
+
+    for (name, text) in texts {
+        // `conflict-resolution` says this for the purpose of a task, which is
+        // no unit of work.
+        let text = text.to_lowercase().replace("the goal of the task", "");
+        for word in ["goal", "plan document", "read_plan", "write_plan"] {
+            assert!(!text.contains(word), "{name} names `{word}`: {text}");
+        }
+    }
 }

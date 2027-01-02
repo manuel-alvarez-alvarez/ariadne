@@ -325,22 +325,7 @@ async fn run_approval(
         }
     }
 
-    // Planning is over, and so is the plan mode the orchestrator planned in
-    // (acp-runtime, "Mode after the approval"). The scheduler gives it the
-    // news.
-    let sessions = state
-        .store
-        .list_sessions(SessionFilter {
-            goal_id: Some(goal.id.clone()),
-            live_only: true,
-            ..Default::default()
-        })
-        .await?;
-    for session in sessions {
-        if session.seat() == Some(Seat::Orchestrator) {
-            state.launcher.acp.end_plan_mode(&session.id);
-        }
-    }
+    // Planning is over. The scheduler gives the orchestrator the news.
     state.notify_scheduler_goal(&goal.id);
     let created = plan.into_iter().map(|task| ApprovedPlanTask {
         key: task.key,

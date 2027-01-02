@@ -147,7 +147,7 @@ pub(crate) enum RepoCommand {
         #[arg(long)]
         auto_merge: Option<bool>,
 
-        /// New default workflow for the goals created in it from now on
+        /// New default workflow for the tasks created in it from now on
         #[arg(long, add = clap_complete::engine::ArgValueCandidates::new(crate::complete::workflow_names))]
         workflow: Option<String>,
         /// New place for finished work: a squash merge onto the base, or a
@@ -676,7 +676,7 @@ mod tests {
     }
 
     /// `--workflow` reaches `add` and `update` the way every other flag of
-    /// theirs does, and every repository shows the one it hands new goals.
+    /// theirs does, and every repository shows the one it hands new tasks.
     #[test]
     fn repo_add_and_update_take_the_workflow_flag() {
         #[derive(clap::Parser)]

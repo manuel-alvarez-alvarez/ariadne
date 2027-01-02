@@ -63,7 +63,7 @@ pub(crate) enum WorkflowCommand {
     /// The document is read from a file, or from stdin where none is named
     /// or where `-` names it.
     Create {
-        /// Workflow name, kebab-case: how a goal or a task names it
+        /// Workflow name, kebab-case: how a task names it
         name: String,
         /// Read the document from this file; `-` or no file reads stdin
         #[arg(long)]

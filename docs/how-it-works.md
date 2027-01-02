@@ -14,7 +14,7 @@ section is about a goal that an earlier release made.
 
 1. The goal has a model and a workflow. A model is written
    `<agent-id>:<model-id>`; `ariadne models ls` provides the valid names.
-2. Connect to the orchestrator with `ariadne goal attach <goal-id>`. It asks
+2. Connect to the orchestrator with `ariadne task attach <task-id>`. It asks
    about anything the goal leaves open. Your answers are console input, not
    commands for an underlying agent CLI. After your last answer it writes the
    [plan document](#the-plan-document): the summary, the decisions, and each

@@ -320,23 +320,23 @@ async fn all_hosts_show_a_projected_task_once() {
 }
 
 #[tokio::test]
-async fn worker_task_list_resolves_a_saved_source_goal_prefix() {
+async fn worker_task_list_resolves_a_parent_of_the_source_by_prefix() {
     let mut remote = task("01REMOTE", "worker-task", "local", false);
-    remote["execution_context"] = json!({"source_goal":{"daemon_id":"source", "goal_id":"01GOAL", "title":"Source", "description":""}, "execution_owner":"worker", "workflow":{"name":"saved", "steps":[]}, "revision":1, "authorized":true, "authorized_revision":1});
+    remote["parent_id"] = "01PARENT".into();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    let app = Router::new()
-        .route(
-            "/v1/tasks",
-            get(move || async move { Json(page(json!([remote]))) }),
-        )
-        .route("/v1/goals", get(|| async { Json(json!([])) }));
+    let app = Router::new().route(
+        "/v1/tasks",
+        get(move || async move { Json(page(json!([remote]))) }),
+    );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let (code, stdout, stderr) =
-        ariadne(&endpoint, "local", &["task", "ls", "--goal", "01GO"]).await;
+    for flag in ["--tree", "--parent"] {
+        let (code, stdout, stderr) =
+            ariadne(&endpoint, "local", &["task", "ls", flag, "01PA"]).await;
+        assert_eq!(code, Some(0), "{flag}: {stderr}");
+        assert!(stdout.contains("worker-task"), "{flag}: {stdout}");
+    }
     server.abort();
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(stdout.contains("worker-task"));
 }
 
 /// The id of the task the move tests move: 26 characters, so the CLI names it

@@ -296,15 +296,6 @@ impl Launcher {
         {
             anyhow::bail!("a staffed session needs a goal, task, or pull request");
         }
-        // The orchestrator plans in its agent's plan mode while its goal is
-        // in planning (acp-runtime, "Launches with plan mode"). No other seat
-        // changes mode.
-        let plan_mode = match (&session.goal_id, &session.pull_request_id) {
-            (Some(goal_id), None) if seat == Seat::Orchestrator => {
-                self.store.get_goal(goal_id).await?.status() == GoalStatus::Planning
-            }
-            _ => false,
-        };
         let explanation_id = match seat {
             Seat::Explainer => self
                 .store
@@ -343,7 +334,6 @@ impl Launcher {
             model,
             effort: session.effort.clone(),
             extra_flags,
-            plan_mode,
         })
     }
 

@@ -324,12 +324,6 @@ const KINDS: &[(&str, Kind)] = &[
     ("events", Kind::Stream),
     // `forge tunnel on|off` is a synced setting: [`kind`] reads the argument.
     ("forge tunnel", Kind::ReadEach),
-    ("goal attach", Kind::ReadOne),
-    ("goal cancel", Kind::Write),
-    ("goal complete", Kind::Write),
-    ("goal inspect", Kind::ReadOne),
-    ("goal ls", Kind::List),
-    ("goal rm", Kind::Write),
     ("host ls", Kind::Local(REGISTRY)),
     (
         "host inspect",
@@ -557,7 +551,7 @@ pub(crate) async fn run(cli: Cli, local: Arc<Client>, path: &str) -> Result<Exit
         }
         if matches!(
             path,
-            "attach" | "goal attach" | "task attach" | "task logs" | "session logs"
+            "attach" | "task attach" | "task logs" | "session logs"
         ) {
             let args: Vec<String> = std::env::args().collect();
             // Clap owns the positional ID, including flags before or after it.
@@ -617,15 +611,12 @@ pub(crate) async fn run(cli: Cli, local: Arc<Client>, path: &str) -> Result<Exit
     {
         return Err(Failure::usage(message).err());
     }
-    // A task with no goal is created by the local daemon, which sends it to
-    // the host the body names; the host never sees the request itself.
+    // A task is created by the local daemon, which sends it to the host the
+    // body names; the host never sees the request itself.
     if matches!(
         cli.command,
         Command::Task {
-            command: commands::task::TaskCommand::Create(commands::task::create::CreateArgs {
-                goal: None,
-                ..
-            })
+            command: commands::task::TaskCommand::Create(_)
         }
     ) {
         return crate::run(cli, local).await;
@@ -1035,12 +1026,12 @@ async fn watch_all(cli: &Cli, mut hosts: Vec<HostDto>, local: &Arc<Client>) -> R
     }
 }
 
-/// Whether the daemon behind `client` has the session, task or goal `id`
+/// Whether the daemon behind `client` has the session or task `id`
 /// names. A host that lacks it fails with not found.
 async fn has_id(client: &Client, id: &str) -> Result<()> {
     let id = crate::commands::resolve::attachable(client, id).await?;
     let mut missing = None;
-    for kind in ["sessions", "tasks", "goals"] {
+    for kind in ["sessions", "tasks"] {
         match client
             .get_json::<Value>(&format!(
                 "/v1/{kind}/{}",
@@ -1058,10 +1049,10 @@ async fn has_id(client: &Client, id: &str) -> Result<()> {
             }
         }
     }
-    Err(missing.expect("three kinds were read"))
+    Err(missing.expect("two kinds were read"))
 }
 
-/// The one ready host that has the session, task or goal `id` names, for
+/// The one ready host that has the session or task `id` names, for
 /// `attach` and for a follow of one ID (command-line-interface, "Read of one ID
 /// on all hosts"). Each host that is not ready or fails gets a warning.
 pub(crate) async fn host_with_id<'h>(

@@ -831,9 +831,7 @@ Workflow: {workflow}
 {columns}
 
 ## Repository
-{repositories}
-
-In planning, you run in plan mode if your agent has one. The Ariadne tools are permitted in plan mode. The user's approval of the plan ends plan mode. Do not call `ExitPlanMode`."#;
+{repositories}"#;
 
 /// What an orchestrator that has gone quiet is picked up with, in both
 /// situations there are.
@@ -1910,23 +1908,6 @@ pub(crate) mod tests {
         );
         for gone in ["landing", "Landing", "author", "reviewer"] {
             assert!(!briefing.contains(gone), "{briefing}");
-        }
-    }
-
-    /// The orchestrator is told that it plans in plan mode, that the
-    /// Ariadne tools are permitted there, that the user's approval ends it, and
-    /// not to call `ExitPlanMode` (planning-a-goal, "Plan mode text of the
-    /// briefing").
-    #[test]
-    fn the_orchestrator_briefing_explains_plan_mode() {
-        let briefing = default_prompt_text(PromptKind::OrchestratorBriefing);
-        for line in [
-            "In planning, you run in plan mode if your agent has one.",
-            "The Ariadne tools are permitted in plan mode.",
-            "The user's approval of the plan ends plan mode.",
-            "Do not call `ExitPlanMode`.",
-        ] {
-            assert!(briefing.contains(line), "{line} is missing from {briefing}");
         }
     }
 

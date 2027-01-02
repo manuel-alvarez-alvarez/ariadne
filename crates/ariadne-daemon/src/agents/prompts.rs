@@ -1493,7 +1493,7 @@ mod tests {
         );
         let blank = briefed("   ");
         assert!(
-            blank.contains("- /repos/ariadne (base branch: main)\n"),
+            blank.ends_with("- /repos/ariadne (base branch: main)"),
             "a blank description adds nothing: {blank}"
         );
     }

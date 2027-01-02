@@ -249,3 +249,8 @@ of the orchestrator.
 **Reason**: No tool has an answer by the step of a task, so the rule holds for
 every tool of every session.
 **Migration**: See "Permission mode of every tool".
+
+### Requirement: Name of an Ariadne tool
+**Reason**: Only the answers to a planning orchestrator told an Ariadne tool
+from another tool. Each tool now gets the answer of the permission mode.
+**Migration**: See "Permission mode of every tool".

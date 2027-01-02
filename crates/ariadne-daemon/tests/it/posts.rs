@@ -187,7 +187,30 @@ async fn a_post_that_cannot_land_is_refused_with_the_reason() {
     let other_goal = h.goal_on(&cast.repo, common::test_pin()).await;
     let stranger = h.orchestrator_session(&other_goal).await;
     let message = refusal(&h, &uri, &stranger.id, "develop").await;
-    assert!(message.contains("another goal"), "{message}");
+    assert!(message.contains("another tree"), "{message}");
+}
+
+/// No refusal of a target names a goal (posts-to-a-session, "Targets that a
+/// post refuses"). The id of a task of a goal is no word of the sentence.
+#[tokio::test]
+async fn a_refused_target_names_no_goal() {
+    let h = harness().await;
+    let cast = h.active_cast().await;
+    let reviewer = h.agent_session(&cast, "review").await;
+    h.advance(&cast.task, TaskStatus::InProgress).await;
+    let other = h.goal_on(&cast.repo, common::test_pin()).await;
+    let stranger = h.orchestrator_session(&other).await;
+    let uri = posts_uri(&cast);
+
+    for (session, to) in [
+        (&stranger.id, "develop"),
+        (&reviewer.id, "deploy"),
+        (&reviewer.id, "review"),
+        (&reviewer.id, "orchestrator"),
+    ] {
+        let message = refusal(&h, &uri, session, to).await;
+        assert!(!message.to_lowercase().contains("goal"), "{to}: {message}");
+    }
 }
 
 /// A current column with no live session is refused, and the refusal names

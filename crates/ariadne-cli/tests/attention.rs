@@ -101,7 +101,6 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
         .unwrap(),
     );
     let app = Router::new()
-        .route("/v1/goals", get(async || Json(json!([]))))
         .route(
             "/v1/tasks",
             get(async move || Json(json!({"tasks": [failed], "next_cursor": null, "total": 1}))),
@@ -139,12 +138,20 @@ async fn listed(args: &[&str], attention: AttentionListDto) -> Output {
 }
 
 #[tokio::test]
+async fn the_json_has_no_goals() {
+    let output = listed(&["--format", "json"], attention(true)).await;
+    assert!(output.status.success(), "{:?}", output);
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let keys: Vec<&String> = doc.as_object().expect("an object").keys().collect();
+    assert_eq!(keys, ["count", "recovery", "complete"]);
+}
+
+#[tokio::test]
 async fn incomplete_json_contains_only_daemon_items_and_their_count() {
     let output = listed(&["--format", "json"], attention(false)).await;
     assert!(output.status.success(), "{:?}", output);
     let doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(doc["count"], 1);
-    assert_eq!(doc["goals"], json!([]));
     assert_eq!(doc["recovery"], json!(attention(false).items));
     assert_eq!(doc["complete"], false);
 }

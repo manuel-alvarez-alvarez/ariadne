@@ -12,11 +12,13 @@
 //! names two things says which two, and one that names nothing says where the
 //! list of them is.
 
+use std::collections::BTreeSet;
+
 use anyhow::Result;
 use serde_json::Value;
 
 use ariadne_api::sessions::{SessionPageDto, SessionPageQuery};
-use ariadne_api::tasks::TaskListQuery;
+use ariadne_api::tasks::{TaskListQuery, TaskRowDto};
 use ariadne_client::Client;
 
 use super::query_path;
@@ -26,7 +28,6 @@ use crate::error::Failure;
 /// through and the words a failure is spelled in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    Goal,
     Task,
     Session,
     Repo,
@@ -36,7 +37,6 @@ impl Kind {
     /// The word one of them is called by.
     fn noun(self) -> &'static str {
         match self {
-            Self::Goal => "goal",
             Self::Task => "task",
             Self::Session => "session",
             Self::Repo => "repository",
@@ -46,7 +46,6 @@ impl Kind {
     /// The word several of them are called by.
     fn plural(self) -> &'static str {
         match self {
-            Self::Goal => "goals",
             Self::Task => "tasks",
             Self::Session => "sessions",
             Self::Repo => "repositories",
@@ -56,7 +55,6 @@ impl Kind {
     /// Where the whole list of them is.
     fn path(self) -> &'static str {
         match self {
-            Self::Goal => "/v1/goals",
             Self::Task => "/v1/tasks",
             Self::Session => "/v1/sessions",
             Self::Repo => "/v1/repositories",
@@ -66,7 +64,6 @@ impl Kind {
     /// The command that shows them, for whoever typed an id that names none.
     fn lister(self) -> &'static str {
         match self {
-            Self::Goal => "ariadne goal ls",
             Self::Task => "ariadne task ls",
             Self::Session => "ariadne session ls",
             Self::Repo => "ariadne repo ls",
@@ -77,7 +74,7 @@ impl Kind {
     fn row(self, v: &Value) -> Row {
         let f = |key: &str| field(v, key);
         let (label, alias) = match self {
-            Self::Goal | Self::Task => (f("title"), None),
+            Self::Task => (f("title"), None),
             Self::Session => (format!("{} session ({})", f("seat"), f("status")), None),
             Self::Repo => (
                 format!("{} [{}]", f("path"), f("base_branch")),
@@ -258,29 +255,50 @@ pub(crate) async fn ids(client: &Client, kind: Kind, typed: &[String]) -> Result
         .collect()
 }
 
-/// The same where the id may name any of the three things `ariadne attach`
-/// takes: what it names is the caller's to know, so a short id that names one
-/// of each is refused rather than guessed at.
+/// The same where the id may name either thing `ariadne attach` takes: what
+/// it names is the caller's to know, so a short id that names one of each is
+/// refused rather than guessed at.
 pub(crate) async fn attachable(client: &Client, typed: &str) -> Result<String> {
     if let Some(id) = whole_id(typed).or_else(|| far_session_id(typed)) {
         return Ok(id);
     }
     let mut rows = Vec::new();
-    for kind in [Kind::Session, Kind::Task, Kind::Goal] {
+    for kind in [Kind::Session, Kind::Task] {
         rows.extend(list(client, kind).await?.into_iter().map(|mut row| {
             row.label = format!("{}: {}", kind.noun(), row.label);
             row
         }));
     }
     Ok(Catalog {
-        noun: "session, task or goal".into(),
+        noun: "session or task".into(),
         plural: "of them".into(),
-        hint: "ariadne session ls, ariadne task ls and ariadne goal ls list them".into(),
+        hint: "ariadne session ls and ariadne task ls list them".into(),
         rows,
     }
     .pick(typed)?
     .id
     .clone())
+}
+
+/// The id of the task that `typed` names as a tree or as a parent. A worker
+/// holds no row of a parent on its source, so the id of one resolves among
+/// the parents that the tasks there name (command-line-interface, "Task
+/// inspection").
+pub(crate) async fn above(client: &Client, typed: &str) -> Result<String> {
+    let missing = match id(client, Kind::Task, typed).await {
+        Err(error) if crate::error::exit(&error) == crate::error::Exit::NotFound => error,
+        found => return found,
+    };
+    let tasks: Vec<TaskRowDto> = client.all_tasks(&TaskListQuery::default()).await?;
+    let parents: BTreeSet<String> = tasks.into_iter().filter_map(|t| t.parent_id).collect();
+    let rows = parents
+        .into_iter()
+        .map(|id| row(id, "a parent on the source"));
+    match among(Kind::Task, rows).pick(typed) {
+        Ok(parent) => Ok(parent.id.clone()),
+        Err(error) if crate::error::exit(&error) == crate::error::Exit::NotFound => Err(missing),
+        Err(error) => Err(error),
+    }
 }
 
 /// Everything of one kind the daemon holds, as rows to match against.
@@ -349,7 +367,7 @@ fn whole_id(typed: &str) -> Option<String> {
 
 /// The whole id of the session of a task on another host, `far~TASK~SESSION`
 /// (hosts, "Far session IDs"). The session list has such a row only under a
-/// goal or task filter, so a lookup would not find it.
+/// task filter, so a lookup would not find it.
 fn far_session_id(typed: &str) -> Option<String> {
     let id = typed.trim().to_lowercase();
     let (task, session) = id.strip_prefix("far~")?.split_once('~')?;
@@ -653,7 +671,7 @@ mod tests {
         );
     }
 
-    /// No session list without a goal or task filter holds the session of a
+    /// No session list without a task filter holds the session of a
     /// task on another host, so a lookup would refuse its id (hosts, "Worker
     /// sessions in a filtered list").
     #[tokio::test]

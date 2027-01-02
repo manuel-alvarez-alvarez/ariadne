@@ -26,7 +26,7 @@ pub(super) fn acp_agents(agents: &[AcpAgentDto]) -> Vec<Check> {
         .map(|agent| match agent.status {
             AcpAgentStatus::NotInstalled => Check::warn(
                 agent.id.clone(),
-                "not installed, and an unfinished goal or task is pinned to it",
+                "not installed, and an unfinished task is pinned to it",
             )
             .hint(format!("run `ariadne agent install {}`", agent.id)),
             AcpAgentStatus::Rejected => Check::warn(

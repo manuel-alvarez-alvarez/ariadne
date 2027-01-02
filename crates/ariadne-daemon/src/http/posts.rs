@@ -58,7 +58,7 @@ pub(super) async fn post_to_session(
     let task = state.store.get_task(&id).await?;
     if sender.goal_id.as_deref() != task.goal_id.as_deref() {
         return Err(ApiError::bad_request(format!(
-            "task {id} is a task of another goal, so you cannot post to it"
+            "task {id} is a task of another tree, so you cannot post to it"
         )));
     }
     match (&sender.task_id, &task.goal_id) {

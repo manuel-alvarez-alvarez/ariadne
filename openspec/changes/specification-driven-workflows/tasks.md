@@ -229,14 +229,14 @@ that a code comment cites changes that comment.
 
 ## 14. cli-tools-without-goals
 
-- [ ] 14.1 Remove each `goal` command, `--goal` and `--no-goal`, with no alias (`command-line-interface`, "Removed goal commands"); verify with `cli/tests.rs` `no_goal_command_or_flag_parses`
-- [ ] 14.2 Give `task attach` the agent of the current step, and `--host all` (`command-line-interface`, "Attach commands", "Attach during a wait", "Attach on all hosts"); verify with `crates/ariadne-cli/tests/attach.rs` `a_task_opens_the_agent_that_asks`
-- [ ] 14.3 Name a task in each list, each event line, each completion and each JSON output (`command-line-interface`, "Judgements about a task from the CLI", "Filter of an ID that a host lacks", "Narrowed events snapshot", "Counts of the subtasks at a parent"); verify with `commands/events.rs` `an_event_line_names_its_task` and `crates/ariadne-cli/tests/attention.rs` `the_json_has_no_goals`
-- [ ] 14.4 Remove `read_plan`, `write_plan` and `complete_goal`, and each goal field of a result (`mcp-tool-surface`, "Tools of the orchestrator seat", "Compact results", "Result fields of reads"); verify with `commands/mcp/tools.rs` `no_seat_lists_a_plan_tool` and `a_result_names_no_goal`
-- [ ] 14.5 Name no goal and no plan document in each text of an agent that is left: the prompts, the supplements and the tool descriptions (`planning-a-goal`, "No plan document and no plan mode"); verify with `prompts.rs` `no_text_of_an_agent_names_a_goal`, which leaves out the briefing of a task from a goal
-- [ ] 14.6 Launch no agent in a plan mode (`acp-runtime`, "Permission mode by repository", "Permission mode of every tool"; `agent-launch`); verify with `acp_runtime.rs` `each_agent_starts_in_the_mode_of_its_repository`, and remove `plan_mode.rs`
-- [ ] 14.7 Name the task in the explanations, the posts and the logs (`explanations`; `posts-to-a-session`, "Targets that a post refuses"); verify with `explanations.rs` `an_explanation_reads_the_task` and `posts.rs` `a_refused_target_names_no_goal`
-- [ ] 14.8 Write the changed commands in `docs/cli.md`, `docs/resuming-sessions.md` and `docs/following-events.md`; verify that `grep -n "ariadne goal" docs/*.md README.md` finds nothing
+- [x] 14.1 Remove each `goal` command, `--goal` and `--no-goal`, with no alias (`command-line-interface`, "Removed goal commands"); verify with `cli/tests.rs` `no_goal_command_or_flag_parses`
+- [x] 14.2 Give `task attach` the agent of the current step, and `--host all` (`command-line-interface`, "Attach commands", "Attach during a wait", "Attach on all hosts"); verify with `crates/ariadne-cli/tests/attach.rs` `a_task_opens_the_agent_that_asks`
+- [x] 14.3 Name a task in each list, each event line, each completion and each JSON output (`command-line-interface`, "Judgements about a task from the CLI", "Filter of an ID that a host lacks", "Narrowed events snapshot", "Counts of the subtasks at a parent"); verify with `commands/events.rs` `an_event_line_names_its_task` and `crates/ariadne-cli/tests/attention.rs` `the_json_has_no_goals`
+- [x] 14.4 Remove `read_plan`, `write_plan` and `complete_goal`, and each goal field of a result (`mcp-tool-surface`, "Tools of the orchestrator seat", "Compact results", "Result fields of reads"); verify with `commands/mcp/tools.rs` `no_seat_lists_a_plan_tool` and `a_result_names_no_goal`
+- [x] 14.5 Name no goal and no plan document in each text of an agent that is left: the prompts, the supplements and the tool descriptions (`planning-a-goal`, "No plan document and no plan mode"); verify with `prompts.rs` `no_text_of_an_agent_names_a_goal`, which leaves out the briefing of a task from a goal
+- [x] 14.6 Launch no agent in a plan mode (`acp-runtime`, "Permission mode by repository", "Permission mode of every tool"; `agent-launch`); verify with `acp_runtime.rs` `each_agent_starts_in_the_mode_of_its_repository`, and remove `plan_mode.rs`
+- [x] 14.7 Name the task in the explanations, the posts and the logs (`explanations`; `posts-to-a-session`, "Targets that a post refuses"); verify with `explanations.rs` `an_explanation_reads_the_task` and `posts.rs` `a_refused_target_names_no_goal`
+- [x] 14.8 Write the changed commands in `docs/cli.md`, `docs/resuming-sessions.md` and `docs/following-events.md`; verify that `grep -n "ariadne goal" docs/*.md README.md` finds nothing
 
 ## 15. remove-goal-engine
 

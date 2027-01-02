@@ -1,15 +1,13 @@
 //! The CLI shows the cost beside the tokens (command-line-interface, "Cost
 //! beside the tokens"), and its JSON carries the whole `usage` object.
-use ariadne_api::goals::{GoalDto, GoalUsageDto};
 use ariadne_api::sessions::{SessionDto, SessionEntryDto, SessionPageDto};
 use ariadne_api::tasks::{AgentUsageDto, TaskDto, TaskPageDto, TaskRowDto, TaskUsageDto};
 use ariadne_api::usage::TokenUsageDto;
-use ariadne_core::{GoalStatus, TaskStatus};
+use ariadne_core::TaskStatus;
 use axum::{Json, Router, routing::get};
 use serde_json::{Value, json};
 
 const NOW: &str = "2026-01-01T00:00:00Z";
-const GOAL: &str = "01jg0a10000000000000000000";
 const TASK: &str = "01jt0a10000000000000000000";
 const SESSION: &str = "01js0a10000000000000000000";
 
@@ -31,45 +29,6 @@ fn agent_usage(usage: TokenUsageDto) -> AgentUsageDto {
         agent_id: "01AGENT".into(),
         skills: Vec::new(),
         usage,
-    }
-}
-
-fn goal(total: TokenUsageDto, orchestrator: TokenUsageDto, agent: TokenUsageDto) -> GoalDto {
-    GoalDto {
-        title_source: None,
-        workflow: "develop-review-land".into(),
-        steps: Vec::new(),
-        issue_url: None,
-        id: GOAL.into(),
-        title: "goal".into(),
-        description: String::new(),
-        status: GoalStatus::Active,
-        orchestrated: true,
-        linked: None,
-        model: "stub:test-model".into(),
-        effort: None,
-        repository: ariadne_api::repositories::RepositoryDto {
-            id: "01REPO".into(),
-            path: "/work/repo".into(),
-            base_branch: "main".into(),
-            description: None,
-            default_workflow: "develop-review-land".into(),
-            auto_merge: false,
-            landing: Default::default(),
-            specification: Default::default(),
-            permission_mode: ariadne_core::PermissionMode::Ask,
-            forge: None,
-            created_at: NOW.into(),
-            updated_at: NOW.into(),
-        },
-        base_branch: "main".into(),
-        usage: GoalUsageDto {
-            total,
-            orchestrator,
-            agents: vec![agent_usage(agent)],
-        },
-        created_at: NOW.into(),
-        updated_at: NOW.into(),
     }
 }
 
@@ -121,7 +80,7 @@ fn task(total: TokenUsageDto) -> TaskDto {
 
 fn session(usage: TokenUsageDto) -> Value {
     json!({
-        "id": SESSION, "goal_id": GOAL, "task_id": null, "seat": "orchestrator",
+        "id": SESSION, "goal_id": null, "task_id": null, "seat": "orchestrator",
         "task_agent_id": null, "step": null, "model": "stub:test-model", "effort": null,
         "internal_session_id": null, "worktree_path": null, "status": "running",
         "attention_reason": null, "attention_since": null, "last_activity_at": null,
@@ -131,14 +90,14 @@ fn session(usage: TokenUsageDto) -> Value {
     })
 }
 
-/// Run `ariadne` with `args` against a daemon that holds one goal, one task
-/// and one session, each of which spent `usage`.
-async fn ariadne(goal: GoalDto, task: TaskDto, usage: TokenUsageDto, args: &[&str]) -> String {
+/// Run `ariadne` with `args` against a daemon that holds one task and one
+/// session, each of which spent `usage`.
+async fn ariadne(task: TaskDto, usage: TokenUsageDto, args: &[&str]) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let session_dto: SessionDto = serde_json::from_value(session(usage)).unwrap();
     let entry: SessionEntryDto = serde_json::from_value(json!({
-        "id": SESSION, "agent_id": "stub", "goal_id": GOAL, "task_id": null,
+        "id": SESSION, "agent_id": "stub", "goal_id": null, "task_id": null,
         "seat": "orchestrator", "task_agent_id": null, "model": "stub:test-model",
         "effort": null, "internal_session_id": null, "working_directory": null,
         "status": "running", "attention_reason": null, "attention_since": null,
@@ -148,16 +107,7 @@ async fn ariadne(goal: GoalDto, task: TaskDto, usage: TokenUsageDto, args: &[&st
     }))
     .unwrap();
     let row = TaskRowDto::of(task.clone(), "");
-    let (listed_goal, one_goal) = (goal.clone(), goal);
     let app = Router::new()
-        .route(
-            "/v1/goals",
-            get(move || async move { Json(vec![listed_goal]) }),
-        )
-        .route(
-            &format!("/v1/goals/{GOAL}"),
-            get(move || async move { Json(one_goal) }),
-        )
         .route(
             "/v1/tasks",
             get(move || async move {
@@ -206,9 +156,9 @@ async fn ariadne(goal: GoalDto, task: TaskDto, usage: TokenUsageDto, args: &[&st
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// The same spend on the goal, the task and the session.
+/// The same spend on the task and the session.
 async fn read(usage: TokenUsageDto, args: &[&str]) -> String {
-    ariadne(goal(usage, usage, usage), task(usage), usage, args).await
+    ariadne(task(usage), usage, args).await
 }
 
 /// The line of a table or a block that holds `part`.
@@ -221,7 +171,7 @@ fn line<'a>(stdout: &'a str, part: &str) -> &'a str {
 
 #[tokio::test]
 async fn each_list_shows_the_cost_beside_the_tokens() {
-    for command in ["goal", "task", "session"] {
+    for command in ["task", "session"] {
         let stdout = read(spend(Some(1.42), false), &[command, "ls"]).await;
         line(&stdout, "↑100 0.0% ↓5 $1.42");
         let stdout = read(spend(Some(1.42), true), &[command, "ls"]).await;
@@ -231,9 +181,8 @@ async fn each_list_shows_the_cost_beside_the_tokens() {
 
 #[tokio::test]
 async fn an_empty_cost_shows_no_figure_in_a_list_or_a_block() {
-    for command in ["goal", "task", "session"] {
+    for command in ["task", "session"] {
         let id = match command {
-            "goal" => GOAL,
             "task" => TASK,
             _ => SESSION,
         };
@@ -248,29 +197,48 @@ async fn an_empty_cost_shows_no_figure_in_a_list_or_a_block() {
 #[tokio::test]
 async fn each_block_shows_the_cost_of_the_total_and_of_each_part() {
     let total = spend(Some(3.0), true);
-    let stdout = ariadne(
-        goal(total, spend(Some(1.0), false), spend(Some(2.0), true)),
-        task(total),
-        total,
-        &["goal", "inspect", GOAL],
-    )
-    .await;
-    assert!(line(&stdout, "cost ").ends_with("~$3.00 est."));
-    assert!(line(&stdout, "orchestrator  ↑").ends_with("↑100 ↓5 $1.00"));
-    assert!(line(&stdout, "agents  ").ends_with("↑100 ↓5 ~$2.00 est."));
-
-    let stdout = read(spend(Some(0.5), false), &["task", "inspect", TASK]).await;
+    let mut staffed = task(total);
+    staffed.usage.agents = vec![agent_usage(spend(Some(2.0), true))];
+    let stdout = ariadne(staffed, total, &["task", "inspect", TASK]).await;
     assert_eq!(
-        line(&stdout, "cost ").split_whitespace().last(),
-        Some("$0.50")
+        line(&stdout, "cost ").split_whitespace().rev().nth(1),
+        Some("~$3.00")
     );
-    assert!(line(&stdout, "01AGENT").ends_with("↑100 ↓5 $0.50"));
+    assert!(line(&stdout, "01AGENT").ends_with("↑100 ↓5 ~$2.00 est."));
 
     let stdout = read(spend(Some(0.5), false), &["session", "inspect", SESSION]).await;
     assert_eq!(
         line(&stdout, "cost ").split_whitespace().last(),
         Some("$0.50")
     );
+}
+
+#[tokio::test]
+async fn a_task_with_subtasks_shows_the_total_of_the_tree() {
+    let own = spend(Some(1.0), false);
+    let mut parent = task(own);
+    parent.tree_usage = TokenUsageDto {
+        input_tokens: 300,
+        output_tokens: 15,
+        cost_usd: Some(4.0),
+        ..own
+    };
+    // The daemon counts each fan-out step, also one with no subtask.
+    parent.subtasks = serde_json::from_value(json!([
+        {"step": "plan", "all": 0, "done": 0, "failed": 0}
+    ]))
+    .unwrap();
+    let alone = ariadne(parent.clone(), own, &["task", "inspect", TASK]).await;
+    assert!(!alone.contains("with subtasks"), "{alone}");
+
+    parent.subtasks[0].all = 2;
+    parent.subtasks[0].done = 1;
+    let stdout = ariadne(parent, own, &["task", "inspect", TASK]).await;
+    assert!(
+        line(&stdout, "with subtasks").ends_with("↑300 0.0% ↓15 $4.00"),
+        "{stdout}"
+    );
+    assert!(line(&stdout, "cost ").ends_with("$1.00"), "{stdout}");
 }
 
 #[tokio::test]
@@ -281,8 +249,6 @@ async fn the_json_of_each_command_carries_the_three_usage_fields() {
         "output_tokens": 5, "cost_usd": 1.42, "cost_estimated": true
     });
     for (args, pointer) in [
-        (vec!["goal", "ls"], "/0/usage/total"),
-        (vec!["goal", "inspect", GOAL], "/usage/total"),
         (vec!["task", "ls"], "/0/usage"),
         (vec!["task", "inspect", TASK], "/usage/total"),
         (vec!["session", "ls"], "/sessions/0/usage"),

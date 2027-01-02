@@ -81,7 +81,7 @@ pub(crate) use wire_enum;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Seat {
-    /// The one agent of a goal that plans it with the user.
+    /// The agent of a fan-out step, which creates and supervises the subtasks.
     Orchestrator,
     /// The agent of one column of a task's workflow.
     Agent,
@@ -89,7 +89,7 @@ pub enum Seat {
     /// (reviewing-a-request). It sits on no task.
     Reviewer,
     /// The session that keeps a request of the user's own asked for by hand
-    /// (babysitting-a-request-by-hand). It sits on no goal and no task.
+    /// (babysitting-a-request-by-hand). It sits on no task.
     Keeper,
     /// The session that explains one change, of a task or of a pull request
     /// (explanations). It reads, submits one walkthrough and ends.

@@ -14,7 +14,6 @@ pub(crate) mod events;
 pub(crate) mod fixtures;
 pub(crate) mod follow;
 pub(crate) mod forge;
-pub(crate) mod goal;
 pub(crate) mod issue;
 pub(crate) mod mcp;
 pub(crate) mod models;
@@ -48,9 +47,6 @@ pub(crate) fn watches(command: &Command) -> bool {
     matches!(
         command,
         Command::Attention { watch: true, .. }
-            | Command::Goal {
-                command: goal::GoalCommand::Ls { watch: true, .. },
-            }
             | Command::Pr {
                 command: pr::PrCommand::Ls { watch: true, .. },
             }
@@ -89,14 +85,6 @@ pub(crate) async fn listing(
         Command::Dashboard {
             command: dashboard::DashboardCommand::Ls,
         } => dashboard::ls(client).await,
-        Command::Goal {
-            command:
-                goal::GoalCommand::Ls {
-                    statuses,
-                    all,
-                    watch: _,
-                },
-        } => goal::list(client, statuses, *all).await,
         Command::Issue {
             command: issue::IssueCommand::Ls { repo, all },
         } => issue::ls(client, repo, *all).await,
@@ -130,8 +118,6 @@ pub(crate) async fn listing(
         Command::Task {
             command:
                 task::TaskCommand::Ls {
-                    goal,
-                    no_goal,
                     statuses,
                     all,
                     step,
@@ -142,8 +128,6 @@ pub(crate) async fn listing(
                 },
         } => {
             let scope = task::Scope {
-                goal: goal.clone(),
-                no_goal: *no_goal,
                 tree: tree.clone(),
                 parent: parent.clone(),
                 top: *top,

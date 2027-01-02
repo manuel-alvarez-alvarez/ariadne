@@ -315,6 +315,20 @@ async fn the_explainer_is_a_new_session_in_the_tasks_worktree_with_the_agreed_br
     );
 }
 
+/// The briefing of a task reads the task alone (explanations).
+#[tokio::test]
+async fn an_explanation_reads_the_task() {
+    let t = Changed::new().await;
+    let (_, session) = t.explained().await;
+
+    let briefing = t.h.prompted(&session);
+    assert!(
+        briefing.contains("# Explain this change: Rename the list\n\nThe list has a better name."),
+        "{briefing}"
+    );
+    assert!(!briefing.contains("Ship the UI"), "{briefing}");
+}
+
 /// Where the launch of `session` reads the `explainer` skill.
 fn skill_of(h: &Harness, session: &AgentSession) -> PathBuf {
     h.launcher
